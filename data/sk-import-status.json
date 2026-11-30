@@ -1,7 +1,7 @@
 {
   "market": "SK",
   "currency": "EUR",
-  "updated_at": "2026-11-29T17:10:17.510Z",
+  "updated_at": "2026-11-30T21:41:12.744Z",
   "complete": false,
   "blocked": true,
   "sources": [
@@ -72,10 +72,10 @@
       "sitemaps_remaining": 0,
       "discovered": 21823,
       "counts": {
-        "error": 84,
-        "gone": 133,
-        "pending": 17364,
-        "rejected": 4242
+        "error": 86,
+        "gone": 136,
+        "pending": 17284,
+        "rejected": 4317
       },
       "records": [
         {
@@ -84,7 +84,7 @@
         }
       ],
       "last_error": "bazos_moto_sk: HTTP 429",
-      "retry_at": "2026-11-30T05:10:07.413Z",
+      "retry_at": "2026-12-01T09:41:04.576Z",
       "started_at": "2026-10-18T12:42:21.036Z",
       "completed_at": null
     },
@@ -96,10 +96,10 @@
       "discovered": 107539,
       "counts": {
         "done": 14332,
-        "error": 70,
-        "gone": 57,
-        "pending": 85042,
-        "rejected": 8038
+        "error": 72,
+        "gone": 58,
+        "pending": 84963,
+        "rejected": 8114
       },
       "records": [
         {
@@ -112,7 +112,7 @@
         }
       ],
       "last_error": "bazos_sk: HTTP 429",
-      "retry_at": "2026-11-30T05:10:06.970Z",
+      "retry_at": "2026-12-01T09:41:05.264Z",
       "started_at": "2026-10-18T12:42:15.669Z",
       "completed_at": null
     }
