@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import Database from 'better-sqlite3';
+import { initVehicleDb } from './price_db.js';
+import { MOTORCYCLE_COMPARISON_POLICY, isMotorcycleListing, matchesMotorcycleModel, supportsMotorcycleComparison } from './motorcycle_comparison.js';
+
+const fold = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const input = { brand: 'HONDA', model: 'Vt600', year: 2001, exact_year: true,
+  supported_comparison_policies: [MOTORCYCLE_COMPARISON_POLICY] };
+
+function fixture(t, rows) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'carprice-motorcycles-'));
+  const file = path.join(directory, 'vehicles.db');
+  const db = new Database(file);
+  const columns = ['brand', 'model', 'year', 'mileage', 'fuel', 'motor', 'price', 'transmission', 'drive',
+    'source_url', 'source_db', 'title', 'kw', 'brand_norm', 'model_norm', 'fuel_norm', 'transmission_norm',
+    'drive_norm', 'motor_norm', 'trim_norm', 'body', 'is_active', 'last_seen_at', 'last_checked_at', 'missing_checks'];
+  db.exec('CREATE TABLE vehicle_app (' + columns.join(',') + ')');
+  const insert = db.prepare('INSERT INTO vehicle_app VALUES (' + columns.map(() => '?').join(',') + ')');
+  const now = new Date().toISOString();
+  rows.forEach((row, index) => {
+    const value = { brand: 'Honda', model: 'VT 600 Shadow', year: '2001', price: String(50000 + index * 10000),
+      title: 'Honda VT 600 Shadow', source_url: `https://motorky.bazos.cz/inzerat/${210000000 + index}/honda-vt600.php`,
+      source_db: 'bazos_motorky', is_active: 1, missing_checks: 0, last_seen_at: now, last_checked_at: now, ...row };
+    for (const [field, raw] of [['brand_norm', 'brand'], ['model_norm', 'model'], ['fuel_norm', 'fuel'],
+      ['motor_norm', 'motor'], ['transmission_norm', 'transmission'], ['drive_norm', 'drive']]) value[field] = fold(value[raw]);
+    insert.run(...columns.map(column => value[column] ?? null));
+  });
+  db.close();
+  const api = initVehicleDb(file);
+  t.after(() => { api.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  return api;
+}
+
+test('model codes handle source separators and keep distinct displacements and suffixes separate', () => {
+  for (const row of [['VT', '600 Shadow', 'Honda VT, 600 Shadow'], ['Shadow', '', 'Honda VT 600 C Shadow'],
+    ['VT 600 Shadow', '', 'Honda Shadow'], ['VT600C', '', 'Honda VT600C']]) {
+    assert.equal(matchesMotorcycleModel('VT600', ...row), true, JSON.stringify(row));
+  }
+  for (const row of [['VT750', '', 'Honda VT750 Shadow'], ['Shadow', '', 'Honda VT6000'],
+    ['VT750', '', 'Honda VT600 bargain'], ['VTR600', '', 'Honda VTR600']]) {
+    assert.equal(matchesMotorcycleModel('VT600', ...row), false, JSON.stringify(row));
+  }
+  assert.equal(matchesMotorcycleModel('R1250GS', 'R 1250 GS', '', 'BMW R 1250 GS Adventure'), true);
+  assert.equal(matchesMotorcycleModel('XT660R', 'XT660Z', '', ''), false);
+  assert.equal(matchesMotorcycleModel('Shadow', 'Shadow', '', ''), true);
+  assert.equal(matchesMotorcycleModel('VT', 'VTX', '', ''), false);
+  assert.equal(matchesMotorcycleModel('VT600', 'VT600 r.v. 2001'), true);
+  assert.equal(matchesMotorcycleModel('MT07', 'MT07 35kW'), true);
+  for (const alias of ['VT600', 'VT 600 Shadow', 'VT600C Shadow']) {
+    assert.equal(matchesMotorcycleModel(alias, 'VT', '600 Shadow', '', 'Honda'), true);
+    assert.equal(matchesMotorcycleModel(alias, 'Shadow', '', 'Honda VT600C Shadow', 'Honda'), true);
+    assert.equal(matchesMotorcycleModel(alias, 'VT750', '', 'Honda VT750 Shadow', 'Honda'), false);
+  }
+});
+
+test('classification requires motorcycle evidence and excludes car categories and other powersports', () => {
+  assert.equal(isMotorcycleListing({ source_url: 'https://motorky.bazos.cz/inzerat/123/honda.php' }), true);
+  assert.equal(isMotorcycleListing({ source_url: 'https://www.sauto.cz/osobni/detail/honda/vt600/123', body: 'Motorka' }), false);
+  assert.equal(isMotorcycleListing({ source_url: 'https://motorky.bazos.cz/inzerat/123/honda.php', title: 'Honda ATV ctyrkolka' }), false);
+  assert.equal(isMotorcycleListing({ source_url: 'https://example.com/123', source_db: 'motorcycle' }), false);
+  assert.equal(isMotorcycleListing({ source_url: 'https://example.com/123', body: 'L3e' }), true);
+  assert.equal(isMotorcycleListing({ source_url: 'https://example.com/123', body: 'L7e' }), false);
+  assert.equal(isMotorcycleListing({ source_url: 'https://motorky.bazos.cz/inzerat/123/honda.php', title: 'Honda VT600 vodni chlazeni' }), true);
+  assert.equal(isMotorcycleListing({ source_url: 'javascript:alert(1)', body: 'Motorka' }), false);
+});
+
+test('new matching is opt-in for both POST arrays and GET strings; legacy motorcycle requests stay strict', t => {
+  for (const supported of [MOTORCYCLE_COMPARISON_POLICY, [MOTORCYCLE_COMPARISON_POLICY]]) {
+    assert.equal(supportsMotorcycleComparison({ supported_comparison_policies: supported }), true);
+  }
+  assert.equal(supportsMotorcycleComparison({ comparison_policy: MOTORCYCLE_COMPARISON_POLICY }), true);
+  assert.equal(supportsMotorcycleComparison({ vehicle_type: 'motorcycle' }), false);
+  const api = fixture(t, [{}, {}, {}]);
+  const legacy = { ...input, supported_comparison_policies: undefined, fuel: 'Benzin', kw: 29 };
+  assert.equal(api.estimatePrice(legacy).found, false);
+  assert.equal(api.findComps(legacy).length, 0);
+  assert.equal(api.estimatePrice({ ...legacy, supported_comparison_policies: MOTORCYCLE_COMPARISON_POLICY }).found, true);
+  assert.equal(api.findComps({ ...legacy, supported_comparison_policies: MOTORCYCLE_COMPARISON_POLICY }).length, 3);
+});
+
+test('motorcycles compare brand/model/year with missing or conflicting technical data; exact year stays exact', t => {
+  const api = fixture(t, [
+    { model: 'VT', motor: '600 Shadow / 583 ccm', title: 'Honda VT, 600 Shadow',
+      source_url: 'https://www.sauto.cz/motorky/detail/honda/vt/123', source_db: 'sauto_motorky' },
+    { model: 'Shadow', title: 'Honda VT 600 C', fuel: 'Diesel', kw: '999', mileage: 'invalid' },
+    { model: 'VT 600 Shadow', source_url: 'https://www.motorkari.cz/motobazar/motorky/honda/honda-vt-600-shadow/123.html', source_db: 'motorkari_motorky' },
+    { model: 'VT750', title: 'Honda VT750', price: '990000' },
+    { model: 'VT6000', title: 'Honda VT6000', price: '990000' },
+    { year: '2000', price: '990000' },
+    { brand: 'Suzuki', price: '990000' },
+    { price: '990000', is_active: 0 },
+    { source_url: 'https://www.sauto.cz/ctyrkolky/detail/honda/vt600/456', price: '990000' },
+  ]);
+  const dirty = { ...input, fuel: 'Hybrid', motor: '1.4 TSI', modelDetail: 'Sport', kw: 1,
+    transmission: 'automatic', drive: '4x4', mileage: 'not a mileage', comparison_policy: 'annotated_missing_specs_v1' };
+  const result = api.estimatePrice(dirty);
+  assert.equal(result.found, true);
+  assert.equal(result.count, 3);
+  assert.equal(result.price_czk, 60000);
+  assert.equal(result.comparison_policy, MOTORCYCLE_COMPARISON_POLICY);
+  assert.equal(result.matching.vehicle_type, 'motorcycle');
+  assert.equal(result.matching.year_window, 0);
+  for (const field of ['brand_applied', 'model_applied', 'year_applied']) assert.equal(result.matching[field], true);
+  for (const field of ['powertrain_applied', 'engine_applied', 'trim_applied', 'power_applied', 'transmission_applied', 'drive_applied', 'mileage_applied']) assert.equal(result.matching[field], false, field);
+  assert.equal(result.matching.year, 2001);
+  const comps = api.findComps(dirty, 50);
+  assert.equal(comps.length, 3);
+  assert.ok(comps.every(row => row.year === 2001 && row.vehicle_type === 'motorcycle'));
+  assert.deepEqual(comps.map(row => row.price_czk).sort((a, b) => a - b), [50000, 60000, 70000]);
+  assert.equal(api.findComps({ ...dirty, mode: 'trend' }, 50).length, 3);
+});
+
+test('ambiguous models keep the car policy unless explicit type has positive motorcycle matches', t => {
+  const api = fixture(t, [{}, {}, {}, { source_url: 'https://www.sauto.cz/osobni/detail/honda/vt600/456',
+    model: 'VT600', fuel: 'Benzin', kw: '100', motor: '1.5 TSI', mileage: '100000', body: 'Motorka' }]);
+  const dirty = { ...input, fuel: 'Diesel', kw: 1 };
+  assert.equal(api.estimatePrice(dirty).found, false);
+  assert.notEqual(api.estimatePrice(dirty).matching.vehicle_type, 'motorcycle');
+  const explicit = api.estimatePrice({ ...dirty, vehicle_type: 'motorcycle' });
+  assert.equal(explicit.found, true);
+  assert.equal(explicit.count, 3);
+  assert.equal(api.findComps({ ...dirty, vehicle_type: 'motorcycle' }).length, 3);
+});
+
+test('a caller cannot bypass strict car constraints with motorcycle flags', t => {
+  const api = fixture(t, [0, 1, 2].map((id) => ({ brand: 'Skoda', model: 'Octavia', title: 'Skoda Octavia',
+    source_url: `https://www.sauto.cz/osobni/detail/skoda/octavia/${id + 1}`, source_db: 'sauto',
+    fuel: 'Benzin', motor: '1.5 TSI', kw: '110', mileage: '100000' })));
+  const car = { brand: 'Skoda', model: 'Octavia', year: 2001, exact_year: true, fuel: 'Benzin', kw: 110 };
+  assert.equal(api.estimatePrice(car).found, true);
+  for (const query of [{ ...car, fuel: 'Diesel' }, { ...car, kw: 300 }, { ...car, motor: '2.0 TDI' },
+    { ...car, drive: '4x4' }, { ...car, transmission: 'automatic' }, { ...car, mileage: 'invalid' }]) {
+    const result = api.estimatePrice({ ...query, vehicle_type: 'motorcycle', comparison_policy: MOTORCYCLE_COMPARISON_POLICY });
+    assert.equal(result.found, false, JSON.stringify(query));
+    assert.notEqual(result.matching.vehicle_type, 'motorcycle');
+  }
+});
+
+test('motorcycle estimates still require three distinct ads and preserve historical fallback', t => {
+  const few = fixture(t, [{}, {}, { year: '2000' }]);
+  const result = few.estimatePrice(input);
+  assert.equal(result.found, false);
+  assert.equal(result.count, 2);
+  assert.equal(result.matching.minimum_comparables, 3);
+  const duplicate = fixture(t, [0, 1, 2].map(() => ({ source_url: 'https://motorky.bazos.cz/inzerat/123/honda.php' })));
+  assert.equal(duplicate.estimatePrice(input).count, 1);
+  const old = fixture(t, [0, 1, 2].map(() => ({ is_active: 0 })));
+  const historical = old.estimatePrice(input);
+  assert.equal(historical.found, true);
+  assert.equal(historical.matching.historical_fallback, true);
+  assert.equal(old.findComps(input).length, 0);
+});
+
+test('freshness rules still apply to MotoInzerce while unknown fuel/power do not restrict motorcycles', t => {
+  const api = fixture(t, [0, 1, 2, 3].map(id => ({
+    source_url: `https://www.motoinzerce.cz/motorky/honda/${id + 1}-vt-600.html`, source_db: 'motoinzerce_daily_cloud',
+    ...(id === 3 ? { last_seen_at: '2020-01-01', last_checked_at: '2020-01-01' } : {}),
+  })));
+  const result = api.estimatePrice({ ...input, fuel: 'Benzin', kw: 29 });
+  assert.equal(result.found, true);
+  assert.equal(result.count, 3);
+  assert.equal(result.source_counts.motoinzerce, 3);
+});

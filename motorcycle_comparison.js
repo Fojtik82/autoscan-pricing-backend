@@ -1,0 +1,54 @@
+import { foldVariant } from './vehicle_variant.js';
+
+export const MOTORCYCLE_COMPARISON_POLICY = 'motorcycle_make_model_year_v1';
+
+export function supportsMotorcycleComparison(input) {
+  const supported = input.supported_comparison_policies;
+  return input.comparison_policy === MOTORCYCLE_COMPARISON_POLICY
+    || supported === MOTORCYCLE_COMPARISON_POLICY
+    || Array.isArray(supported) && supported.includes(MOTORCYCLE_COMPARISON_POLICY);
+}
+
+// A caller-supplied type alone never turns a car into a motorcycle. Known car
+// categories take precedence over a stale body or source tag on a record.
+export function listingVehicleType(row) {
+  const body = foldVariant(row.body);
+  const description = foldVariant([row.model, row.title, row.body].join(' '));
+  if (/^l7e\b/.test(body)) return 'other';
+  if (/\b(?:ctyrkolk\w*|atv|utv|vodni skutr|snezn\w* skutr|snowmobile|jetski)\b/.test(description)) return 'other';
+  let url;
+  try { url = new URL(row.source_url); } catch { return 'unknown'; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return 'unknown';
+  const host = url.hostname.toLowerCase().replace(/^www\./, '');
+  if (host === 'auto.bazos.cz' || host === 'sauto.cz' && /^\/(?:osobni|uzitkova)\//i.test(url.pathname)) return 'car';
+  if (host === 'sauto.cz' && /^\/ctyrkolky\//i.test(url.pathname)) return 'other';
+  if (host === 'sauto.cz' && /^\/motorky\/detail\//i.test(url.pathname)) return 'motorcycle';
+  if (host === 'motorky.bazos.cz' && /^\/inzerat\/\d+\//i.test(url.pathname)) return 'motorcycle';
+  if (host === 'motorkari.cz' && /^\/motobazar\/motorky\//i.test(url.pathname)) return 'motorcycle';
+  if (host === 'motoinzerce.cz' && /^\/motorky\/[^/]+\/\d+-[^/]+\.html$/i.test(url.pathname)) return 'motorcycle';
+  return /^(?:motorka|motocykl|motorcycle|skutr|moped|l[13]e(?: [a-z0-9 ]+)?)$/.test(body) ? 'motorcycle' : 'unknown';
+}
+
+export const isMotorcycleListing = row => listingVehicleType(row) === 'motorcycle';
+
+// Motorcycle model codes are often split across fields: model="VT",
+// motor="600 Shadow", or model="Shadow", title="Honda VT 600 C".
+// Match separators consistently, while preserving numeric model boundaries.
+export function matchesMotorcycleModel(requested, model, motor = '', title = '', brand = '') {
+  let wanted = foldVariant(requested).replace(/\s/g, '');
+  if (foldVariant(brand) === 'honda' && /^(?:vt600c?(?:shadow)?|shadow600)$/.test(wanted)) wanted = 'vt600';
+  if (!wanted) return false;
+  // Compare the displacement in an observed model code, not decorations such
+  // as "r.v. 2001" or "35 kW". A conflicting VT750 code still vetoes VT600.
+  const requestedCode = wanted.match(/^([a-z]+)(\d+)/);
+  const observedCode = foldVariant(model).match(/(?:^| )([a-z]+)\s*(\d+)/);
+  if (requestedCode && observedCode && requestedCode[1] === observedCode[1]
+      && requestedCode[2] !== observedCode[2]) return false;
+  const pattern = wanted.split('').join('\\s*');
+  const end = /\d$/.test(wanted) ? '(?![0-9])' : '(?![a-z0-9])';
+  return new RegExp('(?:^| )' + pattern + end).test(foldVariant([model, motor, title].join(' ')));
+}
+
+export function motorcycleTypeRequested(input) {
+  return ['motorcycle', 'motorka', 'motocykl'].includes(foldVariant(input.vehicle_type || input.vehicleType));
+}
