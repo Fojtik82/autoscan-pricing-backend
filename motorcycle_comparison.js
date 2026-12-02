@@ -1,6 +1,22 @@
 import { foldVariant } from './vehicle_variant.js';
 
 export const MOTORCYCLE_COMPARISON_POLICY = 'motorcycle_make_model_year_v1';
+export const MOTORCYCLE_TWO_EXACT_POLICY = 'motorcycle_two_exact_comparables_v1';
+
+export function supportsTwoExactMotorcycleComparables(input) {
+  const supported = input.supported_comparison_policies;
+  return supportsMotorcycleComparison(input) && (supported === MOTORCYCLE_TWO_EXACT_POLICY
+    || Array.isArray(supported) && supported.includes(MOTORCYCLE_TWO_EXACT_POLICY));
+}
+
+export function motorcycleModelNeedsDetail(brand, model) {
+  return foldVariant(brand) === 'honda' && foldVariant(model).replace(/\s/g, '') === 'cbr';
+}
+
+export function motorcycleListingVin(row) {
+  const vin = String(row.vin || '').replace(/\s/g, '').toUpperCase();
+  return /^[A-HJ-NPR-Z0-9]{17}$/.test(vin) && !/^(.)\1{16}$/.test(vin) ? vin : '';
+}
 
 export function supportsMotorcycleComparison(input) {
   const supported = input.supported_comparison_policies;

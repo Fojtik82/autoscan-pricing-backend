@@ -8,7 +8,8 @@ import { parseMileage, mileageBandwidth, mileageWeight, weightedPercentile,
   robustMileageSlope } from "./mileage_pricing.js";
 import Database from "better-sqlite3";
 import { MOTORCYCLE_COMPARISON_POLICY, isMotorcycleListing, listingVehicleType, matchesMotorcycleModel,
-  motorcycleTypeRequested, supportsMotorcycleComparison } from './motorcycle_comparison.js';
+  motorcycleTypeRequested, supportsMotorcycleComparison, supportsTwoExactMotorcycleComparables,
+  motorcycleModelNeedsDetail, motorcycleListingVin } from './motorcycle_comparison.js';
 
 const TABLE_CANDIDATES = [
   "vehicle_app",
@@ -425,19 +426,28 @@ export function initVehicleDb(dbPath) {
     const motorcycles = rows.filter(isMotorcycleListing);
     if (!motorcycles.length || !motorcycleTypeRequested(input) && rows.some(row => ['car', 'unknown'].includes(listingVehicleType(row)))) return null;
     const windows = request.exactYear ? [0] : trend ? [8] : [1, 2];
+    if (motorcycleModelNeedsDetail(request.brand, request.model)) {
+      return { request, vehicles: [], yearWindow: windows[windows.length - 1], modelUnconfirmed: true };
+    }
     let vehicles = [];
     let yearWindow = windows[windows.length - 1];
     for (const window of windows) {
       const seen = new Set();
+      const seenVins = new Set();
       vehicles = motorcycles.filter(row => (includeInactive || !supportsActiveFlag || row.is_active == null || Number(row.is_active) !== 0)
           && Math.abs(parseYear(row.year) - request.year) <= window)
-        .map(rowToVehicle).filter(row => {
-          if (!row.price_czk || !row.year) return false;
-          const url = new URL(row.url); url.search = ''; url.hash = '';
+        .sort((a, b) => Number(b.is_active ?? 1) - Number(a.is_active ?? 1)
+          || String(b.last_checked_at || '').localeCompare(String(a.last_checked_at || ''))
+          || String(a.source_url).localeCompare(String(b.source_url)))
+        .filter(row => {
+          if (!parseMoney(row.price) || !parseYear(row.year)) return false;
+          const url = new URL(row.source_url); url.search = ''; url.hash = '';
+          url.protocol = 'https:'; url.hostname = url.hostname.replace(/^www\./, '');
           const key = url.href;
-          if (seen.has(key)) return false;
-          seen.add(key); return true;
-        });
+          const vin = motorcycleListingVin(row);
+          if (seen.has(key) || vin && seenVins.has(vin)) return false;
+          seen.add(key); if (vin) seenVins.add(vin); return true;
+        }).map(rowToVehicle);
       yearWindow = window;
       if (vehicles.length >= 20) break;
     }
@@ -450,22 +460,30 @@ export function initVehicleDb(dbPath) {
     const { request, yearWindow } = cohort;
     const selected = cohort.vehicles.slice(0, 120);
     const prices = selected.map(vehicle => vehicle.price_czk);
-    const found = prices.length >= 3;
+    const minimumComparables = request.exactYear && yearWindow === 0 && supportsTwoExactMotorcycleComparables(input) ? 2 : 3;
+    const found = !cohort.modelUnconfirmed && prices.length >= minimumComparables;
+    const lowSample = found && prices.length === 2;
+    const sortedPrices = [...prices].sort((a, b) => a - b);
+    const midpoint = Math.floor(sortedPrices.length / 2);
+    const median = sortedPrices.length % 2 ? sortedPrices[midpoint]
+      : (sortedPrices[midpoint - 1] + sortedPrices[midpoint]) / 2;
     return {
       found, count: prices.length, source_counts: countMarketSources(selected),
       vehicle_type: 'motorcycle', comparison_policy: MOTORCYCLE_COMPARISON_POLICY,
       matching: {
         schema_version: 1, vehicle_type: 'motorcycle', comparison_policy: MOTORCYCLE_COMPARISON_POLICY,
-        brand_applied: true, model_applied: true, year_applied: true, year: request.year,
+        brand_applied: true, model_applied: !cohort.modelUnconfirmed, year_applied: true, year: request.year,
         powertrain: null, powertrain_inferred: false, powertrain_applied: false,
         engine: null, engine_applied: false, trim: null, trim_applied: false,
         power_applied: false, transmission_applied: false, drive_applied: false,
         mileage_applied: false, mileage_km: null, year_window: yearWindow,
-        minimum_comparables: 3, historical_fallback: historical, price_method: 'median',
-        ...(historical ? { confidence: 'historical' } : {}),
+        minimum_comparables: minimumComparables, historical_fallback: historical, price_method: 'median',
+        ...(lowSample ? { confidence: 'low', low_sample: true }
+          : historical ? { confidence: 'historical' } : {}),
       },
-      ...(!found ? { price_estimate_not_found_reason: 'insufficient_comparable_vehicles' } : {}),
-      price_czk: found ? roundPrice(percentile(prices, 0.5)) : null,
+      ...(!found ? { price_estimate_not_found_reason: cohort.modelUnconfirmed ? 'missing_input'
+        : 'insufficient_comparable_vehicles', ...(cohort.modelUnconfirmed ? { invalid_fields: ['model'] } : {}) } : {}),
+      price_czk: found ? roundPrice(median) : null,
       low_czk: found ? roundPrice(percentile(prices, 0.15)) : null,
       high_czk: found ? roundPrice(percentile(prices, 0.85)) : null,
       source: historical ? 'backend_db_historical_fallback' : 'backend_db', table,
@@ -703,9 +721,12 @@ export function initVehicleDb(dbPath) {
     const motorcycle = motorcycleCandidates(input);
     if (motorcycle) {
       const active = motorcycleEstimate(input, motorcycle);
-      if (active.found || !supportsActiveFlag) return active;
+      if (active.found || motorcycle.modelUnconfirmed || !supportsActiveFlag) return active;
       const historical = motorcycleCandidates(input, { includeInactive: true });
-      if (historical && historical.vehicles.length >= 3) return motorcycleEstimate(input, historical, true);
+      if (historical) {
+        const result = motorcycleEstimate(input, historical, true);
+        if (result.found) return result;
+      }
       return active;
     }
     const active = estimateFromListings(input);
@@ -737,7 +758,10 @@ export function initVehicleDb(dbPath) {
     const requested = Number(limit);
     const cap = Number.isFinite(requested) ? Math.max(1, Math.min(Math.floor(requested), 5000)) : 12;
     let vehicles;
-    const motorcycle = motorcycleCandidates(input, { trend: input.mode === 'trend' });
+    const motorcycleCohort = motorcycleCandidates(input, { trend: input.mode === 'trend' });
+    // Generic CBR remains usable for browsing through the legacy filtered
+    // listing search, but cannot create a mixed-model price or trend.
+    const motorcycle = motorcycleCohort?.modelUnconfirmed && input.mode !== 'trend' ? null : motorcycleCohort;
     if (motorcycle) {
       vehicles = motorcycle.vehicles;
     } else if (input.mode === "trend") {
