@@ -9,7 +9,7 @@ import { parseMileage, mileageBandwidth, mileageWeight, weightedPercentile,
 import Database from "better-sqlite3";
 import { MOTORCYCLE_COMPARISON_POLICY, isMotorcycleListing, listingVehicleType, matchesMotorcycleModel,
   motorcycleTypeRequested, supportsMotorcycleComparison, supportsTwoExactMotorcycleComparables,
-  motorcycleModelNeedsDetail, motorcycleListingVin } from './motorcycle_comparison.js';
+  motorcycleModelNeedsDetail, motorcycleListingVin, hondaCbr500RModel } from './motorcycle_comparison.js';
 
 const TABLE_CANDIDATES = [
   "vehicle_app",
@@ -199,6 +199,8 @@ function renaultScenicListing(model, title) {
 function normalizeModelInput(brand, model) {
   const brandNorm = fold(brand);
   const modelNorm = fold(model);
+  const cbr500R = hondaCbr500RModel(brand, model);
+  if (cbr500R) return cbr500R;
   if (brandNorm === "renault") return renaultScenicAlias(model) || model;
   if (["mercedes benz", "mercedes"].includes(brandNorm)) {
     const match = modelNorm.match(/^(gle|glc|gls|cla|cls|gla|glb)\b/);
@@ -282,6 +284,10 @@ function buildWhere(request, attempt, supportsActiveFlag = false, supportsFreshn
   if (scenicVariant) {
     where.push("carprice_scenic_model(COALESCE(NULLIF(TRIM(model_norm), ''), model), title) = @scenicVariant");
     params.scenicVariant = scenicVariant;
+  } else if (hondaCbr500RModel(request.brand, request.model)) {
+    // The registration name CBR500RA is the narrow Honda CBR500R alias.
+    // Apply it to legacy searches too, retaining every technical constraint.
+    where.push("carprice_motorcycle_model('CBR500R', COALESCE(NULLIF(TRIM(model), ''), model_norm), motor, title, 'Honda') = 1");
   } else if (request.modelNorm) {
     where.push(`(
       model_norm LIKE @modelLike

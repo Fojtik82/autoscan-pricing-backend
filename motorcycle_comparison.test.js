@@ -265,3 +265,47 @@ test('two-offer capability never lowers the car minimum or relaxes car technical
   assert.equal(api.estimatePrice(capable).matching.minimum_comparables, 3);
   assert.equal(api.estimatePrice({ ...capable, fuel: 'Diesel' }).count, 0);
 });
+
+test('Honda CBR500RA and CBR500R are the same narrow identity for legacy and capability paths', t => {
+  const api = fixture(t, [
+    { model: 'CBR500R', title: 'Honda CBR500R', price: '130000', fuel: 'Benzin', kw: '35' },
+    { model: 'CBR500RA', title: 'Honda CBR500RA', price: '150000', fuel: 'Benzin', kw: '35' },
+    { model: 'CBR', title: 'Honda CBR 500 RA ABS', price: '170000', fuel: 'Benzin', kw: '35' },
+    { model: 'CBR650R', title: 'Honda CBR650R', price: '250000', fuel: 'Benzin', kw: '35' },
+    { model: 'CBR600RR', title: 'Honda CBR600RR', price: '300000', fuel: 'Benzin', kw: '35' },
+    { model: 'CBR500RB', title: 'Honda CBR500RB', price: '400000', fuel: 'Benzin', kw: '35' },
+    { model: 'CBR500RAB', title: 'Honda CBR500RAB', price: '450000', fuel: 'Benzin', kw: '35' },
+    { model: 'CBR500RR', title: 'Honda CBR500RR', price: '460000', fuel: 'Benzin', kw: '35' },
+    { model: 'CBR500RB', title: 'Honda CBR500R bargain', price: '470000', fuel: 'Benzin', kw: '35' },
+  ]);
+  const base = { brand: 'Honda', model: 'Cbr500ra', year: 2001, exact_year: true, fuel: 'Benzin', kw: 35 };
+  for (const supported of [undefined, [MOTORCYCLE_COMPARISON_POLICY], [MOTORCYCLE_COMPARISON_POLICY, MOTORCYCLE_TWO_EXACT_POLICY]]) {
+    const query = { ...base, supported_comparison_policies: supported };
+    const result = api.estimatePrice(query);
+    assert.equal(result.found, true);
+    assert.equal(result.count, 3);
+    assert.equal(result.price_czk, 150000);
+    assert.deepEqual(result, api.estimatePrice({ ...query, model: 'CBR500R' }));
+    const comps = api.findComps(query, 100);
+    assert.equal(comps.length, 3);
+    assert.deepEqual(comps, api.findComps({ ...query, model: 'CBR 500 R' }, 100));
+    assert.deepEqual(comps.map(row => row.price_czk).sort((a, b) => a - b), [130000, 150000, 170000]);
+  }
+  assert.equal(api.estimatePrice({ ...base, fuel: 'Diesel' }).count, 0, 'legacy fuel remains strict');
+  assert.equal(api.estimatePrice({ ...base, kw: 100 }).count, 0, 'legacy power remains strict');
+  assert.equal(api.estimatePrice({ ...base, motor: 'PC70E' }).count, 0, 'alias does not invent an engine match');
+  const capable = { ...base, model: 'CBR', supported_comparison_policies: [MOTORCYCLE_COMPARISON_POLICY, MOTORCYCLE_TWO_EXACT_POLICY] };
+  assert.equal(api.estimatePrice(capable).found, false, 'generic CBR remains unconfirmed');
+});
+
+test('Honda CBR500RA alias is case/space tolerant and never applies to other brands or variants', () => {
+  for (const alias of ['Cbr500ra', 'CBR 500 RA', 'CBR500R', 'CBR 500 R']) {
+    assert.equal(matchesMotorcycleModel(alias, 'CBR500R', '', '', 'HONDA'), true);
+    assert.equal(matchesMotorcycleModel(alias, 'CBR500RA', '', '', 'HONDA'), true);
+    assert.equal(matchesMotorcycleModel(alias, 'CBR', '', 'Honda CBR500RA ABS', 'HONDA'), true);
+    for (const model of ['CBR650R', 'CBR600RR', 'CBR500RB', 'CBR500RAB', 'CBR500RR']) {
+      assert.equal(matchesMotorcycleModel(alias, model, '', 'Honda ' + model, 'HONDA'), false, model);
+    }
+  }
+  assert.equal(matchesMotorcycleModel('CBR500RA', 'CBR500R', '', '', 'Suzuki'), false);
+});
