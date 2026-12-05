@@ -1,7 +1,7 @@
 {
   "market": "SK",
   "currency": "EUR",
-  "updated_at": "2026-12-04T17:20:17.546Z",
+  "updated_at": "2026-12-05T17:29:00.997Z",
   "complete": false,
   "blocked": true,
   "sources": [
@@ -72,19 +72,19 @@
       "sitemaps_remaining": 0,
       "discovered": 21823,
       "counts": {
-        "error": 92,
-        "gone": 148,
-        "pending": 17022,
-        "rejected": 4561
+        "error": 94,
+        "gone": 151,
+        "pending": 16942,
+        "rejected": 4636
       },
       "records": [
         {
           "vehicle_type": "motorcycle",
-          "count": 17060
+          "count": 17057
         }
       ],
       "last_error": "bazos_moto_sk: HTTP 429",
-      "retry_at": "2026-12-05T05:20:06.762Z",
+      "retry_at": "2026-12-06T05:28:52.323Z",
       "started_at": "2026-10-18T12:42:21.036Z",
       "completed_at": null
     },
@@ -96,10 +96,10 @@
       "discovered": 107539,
       "counts": {
         "done": 14332,
-        "error": 78,
-        "gone": 62,
-        "pending": 84705,
-        "rejected": 8362
+        "error": 80,
+        "gone": 63,
+        "pending": 84626,
+        "rejected": 8438
       },
       "records": [
         {
@@ -108,11 +108,11 @@
         },
         {
           "vehicle_type": "passenger",
-          "count": 80627
+          "count": 80626
         }
       ],
       "last_error": "bazos_sk: HTTP 429",
-      "retry_at": "2026-12-05T05:20:07.303Z",
+      "retry_at": "2026-12-06T05:28:53.375Z",
       "started_at": "2026-10-18T12:42:15.669Z",
       "completed_at": null
     }
