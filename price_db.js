@@ -368,6 +368,16 @@ function consensusPowertrain(vehicles) {
   return count >= 2 ? powertrain : null;
 }
 
+// Both branches of the brand OR need an index; otherwise SQLite scans the
+// whole listings table and repeatedly evaluates expensive variant functions.
+export function ensurePriceLookupIndexes(db) {
+  const table = detectTable(db);
+  if (!table) return;
+  const name = JSON.stringify(table);
+  db.exec(`CREATE INDEX IF NOT EXISTS carprice_brand_year ON ${name}(brand_norm, CAST(year AS INTEGER));
+    CREATE INDEX IF NOT EXISTS carprice_raw_brand_year ON ${name}(lower(brand), CAST(year AS INTEGER));`);
+}
+
 export function initVehicleDb(dbPath) {
   const resolvedPath = path.resolve(dbPath);
   const db = new Database(resolvedPath, { readonly: true, fileMustExist: true });
@@ -595,16 +605,17 @@ export function initVehicleDb(dbPath) {
     const sourceCounts = countMarketSources(selected);
     const partialSpecs = request.comparisonPolicy ? summarizePartialSpecs(selected, request) : null;
     const powertrains = new Set(selected.map(vehicle => vehicle.powertrain).filter(Boolean));
-    const unconfirmed = request.fuelNorm === 'hybrid' ||
+    const approximatePowertrain = input.indicative_without_powertrain === true && (request.powertrainInferred || !request.fuelSpecified && !request.fuelNorm);
+    const unconfirmed = !approximatePowertrain && (request.fuelNorm === 'hybrid' ||
       request.fuelSpecified && !request.fuelNorm ||
-      !request.fuelNorm && selected.length > 0 && (powertrains.size !== 1 || selected.some(vehicle => !vehicle.powertrain || vehicle.powertrain === 'hybrid'));
+      !request.fuelNorm && selected.length > 0 && (powertrains.size !== 1 || selected.some(vehicle => !vehicle.powertrain || vehicle.powertrain === 'hybrid')));
 
     // High-mileage cars are rare. When the normal local neighbourhood has too
     // little evidence, extend it while preserving every variant constraint,
     // then normalize observed prices to the requested mileage from the
     // observed median mileage slope. This is deliberately low confidence.
     if (!includeInactive && !request.invalidMileage && request.mileageKm &&
-        (prices.length < 3 || insufficientMileageSupport) && !unconfirmed) {
+        (prices.length < 3 || insufficientMileageSupport) && !unconfirmed && !approximatePowertrain) {
       const extended = fetchCandidates(queryInput, 5000, true, 6);
       const candidates = extended.vehicles.slice(0, 120)
         .filter(vehicle => vehicle.price_czk && vehicle.mileage > 0);
@@ -660,6 +671,8 @@ export function initVehicleDb(dbPath) {
 
     const matching = {
       schema_version: 1, powertrain: request.fuelNorm || null,
+      ...(approximatePowertrain ? { powertrain_unspecified: true, confidence: 'low',
+        accuracy_warning: 'missing_powertrain', price_method: 'mixed_powertrain_indicative_v1' } : {}),
       powertrain_inferred: Boolean(request.powertrainInferred),
       powertrain_applied: Boolean(request.fuelNorm) && !unconfirmed,
       engine: request.motor || null, engine_applied: Boolean(request.motor),
@@ -670,7 +683,7 @@ export function initVehicleDb(dbPath) {
       mileage_applied: Boolean(request.mileageKm),
       mileage_km: request.mileageKm,
       historical_fallback: false,
-      price_method: weighted ? MILEAGE_PRICE_METHOD : 'median',
+      price_method: approximatePowertrain ? 'mixed_powertrain_indicative_v1' : weighted ? MILEAGE_PRICE_METHOD : 'median',
       ...(weighted ? {
         mileage_bandwidth_km: mileageBandwidth(request.mileageKm),
         mileage_max_distance_km: mileageBandwidth(request.mileageKm) * 3,
@@ -708,8 +721,8 @@ export function initVehicleDb(dbPath) {
       source_counts: sourceCounts,
       ...(partialSpecs ? { comparison_policy: request.comparisonPolicy, partial_specs: partialSpecs } : {}),
       price_czk: roundPrice(priceAt(0.5)),
-      low_czk: roundPrice(priceAt(0.15)),
-      high_czk: roundPrice(priceAt(0.85)),
+      low_czk: roundPrice(approximatePowertrain ? Math.min(...prices) : priceAt(0.15)),
+      high_czk: roundPrice(approximatePowertrain ? Math.max(...prices) : priceAt(0.85)),
       source: "backend_db",
       table,
       used_filters: usedAttempt,
@@ -753,7 +766,7 @@ export function initVehicleDb(dbPath) {
         ...historical.matching,
         powertrain_inferred: inferred || historical.matching.powertrain_inferred,
         historical_fallback: true,
-        confidence: 'historical',
+        confidence: historical.matching.powertrain_unspecified ? 'low' : 'historical',
       },
       source: "backend_db_historical_fallback",
     };

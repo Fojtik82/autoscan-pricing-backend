@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import Database from "better-sqlite3";
-import { initVehicleDb } from "./price_db.js";
+import { initVehicleDb, ensurePriceLookupIndexes } from "./price_db.js";
 
 test("price estimates and comps exclude inactive rows", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "carprice-active-filter-"));
@@ -131,4 +131,45 @@ test('Renault Megane Scenic and Scenic share comparables, separate from Grand Sc
     assert.equal(estimate.price_czk, prices[1], model);
     assert.deepEqual(api.findComps(input).map(row => row.price_czk).sort((a, b) => a - b), prices);
   }
+});
+
+
+test('missing powertrain returns indicative range, preserves explicit fuel and exact year', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'indicative-price-'));
+  const file = path.join(dir, 'vehicles.db');
+  const db = new Database(file);
+  db.exec(`CREATE TABLE vehicle_app (
+    brand, model, year, mileage, fuel, motor, price, transmission, drive,
+    source_url, source_db, title, kw, brand_norm, model_norm, fuel_norm,
+    transmission_norm, drive_norm, motor_norm, trim_norm, is_active)`);
+  const insert = db.prepare(`INSERT INTO vehicle_app VALUES (
+    'Volkswagen','Touran',?,'220000',?,'',?,'manual','Predni',?,
+    'sauto','Volkswagen Touran','100','volkswagen','touran',?,'manual','fwd','','',1)`);
+  let id = 210000000;
+  for (const [fuel, price] of [['Benzin',80000],['Nafta',100000],['Nafta',120000]]) {
+    insert.run('2007',fuel,price,`https://www.sauto.cz/osobni/detail/vw/touran/${++id}`,fuel);
+  }
+  insert.run('2008','Benzin',900000,'https://www.sauto.cz/osobni/detail/vw/touran/210000004','benzin');
+  ensurePriceLookupIndexes(db);
+  const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM vehicle_app
+    WHERE (brand_norm = ? OR lower(brand) = ?) AND CAST(year AS INTEGER) BETWEEN ? AND ?`)
+    .all('volkswagen','volkswagen',2007,2007).map(r=>r.detail).join(' ');
+  assert.match(plan, /carprice_brand_year/);
+  assert.match(plan, /carprice_raw_brand_year/);
+  assert.doesNotMatch(plan, /SCAN vehicle_app/);
+  db.close();
+  const api = initVehicleDb(file);
+  t.after(()=>{api.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const input = {brand:'Volkswagen',model:'Touran',year:2007,exact_year:true,indicative_without_powertrain:true};
+  const result = api.estimatePrice(input);
+  assert.equal(result.found,true);
+  assert.equal(result.count,3);
+  assert.equal(result.price_czk,100000);
+  assert.equal(result.low_czk,80000);
+  assert.equal(result.high_czk,120000);
+  assert.equal(result.matching.powertrain_unspecified,true);
+  assert.equal(result.matching.confidence,'low');
+  assert.equal(api.estimatePrice({...input,fuel:'Benzin'}).found,false);
+  assert.equal(api.estimatePrice({...input,fuel:'Hybrid'}).found,false);
+  assert.equal(api.estimatePrice({...input,year:2010}).found,false);
 });

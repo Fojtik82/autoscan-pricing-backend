@@ -1,3 +1,4 @@
+import { ensurePriceLookupIndexes } from './price_db.js';
 import fs from "node:fs";
 import { registerSaleabilityApi } from "./saleability_api.js";
 import { registerListingSaleDurationApi } from "./listing_sale_duration_api.js";
@@ -57,6 +58,7 @@ try {
   let durationIndexDb;
   try {
     durationIndexDb = new Database(VEHICLES_DB_PATH, { fileMustExist: true });
+    ensurePriceLookupIndexes(durationIndexDb);
     ensureListingSaleDurationIndexes(durationIndexDb);
   } catch (error) {
     console.error("Listing duration index preparation failed:", error.message);
