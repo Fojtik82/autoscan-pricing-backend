@@ -34,7 +34,7 @@ jobs:
         with:
           node-version: '20'
       - run: npm install --no-audit --no-fund --package-lock=false
-      - name: Resume all Slovak cars, motorcycles and commercial vehicles with equipment
+      - name: Resume Slovak passenger-car catalogue
         id: import
         env:
           CARPRICE_MARKET: SK
