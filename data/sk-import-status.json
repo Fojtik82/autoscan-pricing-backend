@@ -1,7 +1,7 @@
 {
   "market": "SK",
   "currency": "EUR",
-  "updated_at": "2026-12-09T08:58:30.524Z",
+  "updated_at": "2026-12-09T09:20:28.173Z",
   "complete": false,
   "blocked": false,
   "sources": [
@@ -12,27 +12,27 @@
       "sitemaps_remaining": 0,
       "discovered": 50959,
       "counts": {
-        "done": 822,
-        "gone": 16,
-        "pending": 50110,
-        "rejected": 11
+        "done": 2203,
+        "gone": 17,
+        "pending": 48708,
+        "rejected": 31
       },
       "records": [
         {
           "vehicle_type": "commercial",
-          "count": 3847
+          "count": 3868
         },
         {
           "vehicle_type": "motorcycle",
-          "count": 1235
+          "count": 1237
         },
         {
           "vehicle_type": "passenger",
-          "count": 44453
+          "count": 45298
         }
       ],
-      "fresh_priced_records": 818,
-      "latest_price_observation_at": "2026-12-09T08:58:30.515Z",
+      "fresh_priced_records": 2189,
+      "latest_price_observation_at": "2026-12-09T09:20:27.109Z",
       "last_error": null,
       "retry_at": null,
       "started_at": "2026-12-09T08:48:29.449Z",
@@ -45,28 +45,28 @@
       "sitemaps_remaining": 0,
       "discovered": 31708,
       "counts": {
-        "done": 550,
-        "error": 1,
-        "gone": 1,
-        "pending": 31135,
-        "rejected": 21
+        "done": 1414,
+        "error": 2,
+        "gone": 3,
+        "pending": 30240,
+        "rejected": 49
       },
       "records": [
         {
           "vehicle_type": "commercial",
-          "count": 2397
+          "count": 2430
         },
         {
           "vehicle_type": "motorcycle",
-          "count": 905
+          "count": 907
         },
         {
           "vehicle_type": "passenger",
-          "count": 25749
+          "count": 26208
         }
       ],
-      "fresh_priced_records": 548,
-      "latest_price_observation_at": "2026-12-09T08:58:29.777Z",
+      "fresh_priced_records": 1410,
+      "latest_price_observation_at": "2026-12-09T09:20:27.494Z",
       "last_error": null,
       "retry_at": null,
       "started_at": "2026-12-09T08:48:29.450Z",
@@ -79,20 +79,20 @@
       "sitemaps_remaining": 0,
       "discovered": 22295,
       "counts": {
-        "done": 15,
+        "done": 70,
         "error": 100,
         "gone": 154,
-        "pending": 17153,
-        "rejected": 4873
+        "pending": 17097,
+        "rejected": 4874
       },
       "records": [
         {
           "vehicle_type": "motorcycle",
-          "count": 17070
+          "count": 17124
         }
       ],
-      "fresh_priced_records": 8,
-      "latest_price_observation_at": "2026-12-09T08:58:06.485Z",
+      "fresh_priced_records": 24,
+      "latest_price_observation_at": "2026-12-09T09:20:28.166Z",
       "last_error": null,
       "retry_at": null,
       "started_at": "2026-10-18T12:42:21.036Z",
@@ -105,24 +105,24 @@
       "sitemaps_remaining": 0,
       "discovered": 108918,
       "counts": {
-        "done": 14335,
+        "done": 14382,
         "error": 86,
         "gone": 70,
-        "pending": 85763,
-        "rejected": 8664
+        "pending": 85707,
+        "rejected": 8673
       },
       "records": [
         {
           "vehicle_type": "commercial",
-          "count": 8181
+          "count": 8228
         },
         {
           "vehicle_type": "passenger",
           "count": 80621
         }
       ],
-      "fresh_priced_records": 18,
-      "latest_price_observation_at": "2026-12-09T08:53:33.963Z",
+      "fresh_priced_records": 45,
+      "latest_price_observation_at": "2026-12-09T09:12:59.613Z",
       "last_error": null,
       "retry_at": null,
       "started_at": "2026-10-18T12:42:15.669Z",
