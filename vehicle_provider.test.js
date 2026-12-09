@@ -42,6 +42,34 @@ test('VINDecoder checksum stays on server and only vehicle fields return',async 
  const p=setup(t,{fetchImpl:async(url)=>{assert.match(url,/^https:\/\/api\.vindecoder\.eu\/3\.2\/private-vin-key\/[a-f0-9]{10}\/decode\//);return Response.json({secret:env.VINDECODER_API_SECRET,decode:[{label:'Make',value:'Skoda'},{label:'API_KEY',value:env.VINDECODER_API_KEY}]});}});
  assert.deepEqual(await p.lookup('vindecoder',vin),{decode:[{label:'Make',value:'Skoda'}]});
 });
+
+test('Vincario exposes vehicle type and refreshes the older filtered VIN cache once', async t => {
+ const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'carprice-vincario-type-'));
+ const databasePath = path.join(directory, 'provider.db');
+ let calls = 0;
+ const p = createVehicleProvider({env, databasePath, fetchImpl: async () => {
+   calls++;
+   return Response.json({decode: [
+     {label: 'Make', value: 'Skoda'},
+     {label: 'Product Type', value: 'Car', id: 4},
+     {label: 'Owner', value: 'must remain private'},
+   ]});
+ }});
+ t.after(() => { p.close(); fs.rmSync(directory, {recursive: true, force: true}); });
+ const seed = new Database(databasePath);
+ seed.prepare('INSERT INTO provider_cache VALUES (?, ?, ?, ?)').run(
+   'vindecoder', vin, JSON.stringify({decode: [{label: 'Make', value: 'Skoda'}]}), Date.now() + 86400000);
+ seed.close();
+ const result = await p.lookup('vindecoder', vin);
+ assert.deepEqual(result, {decode: [
+   {label: 'Make', value: 'Skoda'},
+   {label: 'Product Type', value: 'Car'},
+   {label: 'Product Type ID', value: '4'},
+ ]});
+ assert.deepEqual(await p.lookup('vindecoder', vin), result);
+ assert.equal(calls, 1);
+});
+
 test('invalid requests and missing credentials never contact upstream',async t=>{
  let calls=0;const p=setup(t,{env:{},fetchImpl:()=>{calls++;}});
  await assert.rejects(p.lookup('dov','../../secret'),{status:400});

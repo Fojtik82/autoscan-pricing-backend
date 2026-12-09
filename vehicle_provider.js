@@ -9,7 +9,8 @@ const DOV_FIELDS = ['DatumPrvniRegistrace', 'DatumPrvniRegistraceVCr', 'TovarniZ
   'PocetVlastniku'];
 const VIN_FIELDS = ['VIN', 'Make', 'Model', 'Model Year', 'Year', 'Engine Power (kW)',
   'Engine (full)', 'Engine Model', 'Fuel Type - Primary', 'Transmission', 'Drive', 'Body',
-  'Engine Displacement (ccm)', 'Number of Doors', 'Number of Seats'];
+  'Engine Displacement (ccm)', 'Number of Doors', 'Number of Seats',
+  'Product Type', 'Product Type ID'];
 
 export class ProviderError extends Error {
   constructor(status, code) { super(code); this.status = status; this.code = code; }
@@ -77,7 +78,13 @@ export function createVehicleProvider({ databasePath = ':memory:', env = process
         return { Status: 1, Data: Object.fromEntries(DOV_FIELDS.filter(k => k in data.Data).map(k => [k, safe(data.Data[k])])) };
       }
       if (!Array.isArray(data.decode)) throw new ProviderError(502, 'vehicle_provider_invalid_response');
-      return { decode: data.decode.filter(row => row && VIN_FIELDS.includes(row.label)).map(row => ({ label: row.label, value: safe(row.value) })) };
+      const decode = data.decode.filter(row => row && VIN_FIELDS.includes(row.label))
+        .map(row => ({ label: row.label, value: safe(row.value) }));
+      const productType = data.decode.find(row => row?.label === 'Product Type');
+      if (Number.isInteger(productType?.id) && !decode.some(row => row.label === 'Product Type ID')) {
+        decode.push({ label: 'Product Type ID', value: safe(productType.id) });
+      }
+      return { decode };
     } catch (error) {
       // Upstream URLs and error text can contain credentials. Never log/return them.
       if (error instanceof ProviderError) throw error;
@@ -87,9 +94,8 @@ export function createVehicleProvider({ databasePath = ':memory:', env = process
   async function lookup(provider, rawVin) {
     const vin = String(rawVin ?? '').trim().toUpperCase();
     if (!['dov', 'vindecoder'].includes(provider) || !VIN.test(vin)) throw new ProviderError(400, 'invalid_vehicle_request');
-    // Older cached DOV responses were filtered before PocetVlastniku was
-    // exposed. Refresh those once, while retaining the existing usage limits.
-    const cacheProvider = provider === 'dov' ? 'dov-owner-count-v1' : provider;
+    // Older payloads lack owner counts (DOV) or the vehicle type (Vincario).
+    const cacheProvider = provider === 'dov' ? 'dov-owner-count-v1' : 'vindecoder-product-type-v1';
     const cached = db.prepare('SELECT payload FROM provider_cache WHERE provider=? AND vin=? AND expires>?').get(cacheProvider, vin, now());
     if (cached) return JSON.parse(cached.payload);
     const key = `${provider}:${vin}`;
