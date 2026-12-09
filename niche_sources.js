@@ -98,6 +98,7 @@ export function robotsPolicy(body) {
 
 export async function makeReader(source) {
   let policy = null;
+  let rateLimit = null;
   let queue = Promise.resolve();
   let lastStarted = 0;
   let delay = bounded(source.requestDelayMs ?? process.env.NICHE_REQUEST_DELAY_MS, 600, 500, 60000);
@@ -118,6 +119,7 @@ export async function makeReader(source) {
       }
       if (!robots && !policy.allows(url)) throw new Error(source.id + ": robots disallows URL");
       await pace();
+      if (rateLimit) throw rateLimit;
       const response = await fetch(url, {
         redirect: "manual", signal: AbortSignal.timeout(30000),
         headers: { "User-Agent": USER_AGENT, Accept: "text/html,text/plain;q=0.8" },
@@ -134,8 +136,12 @@ export async function makeReader(source) {
         return { status: response.status, url: url.href, html: "" };
       }
       if (response.status !== 200) {
+        const error = new Error(source.id + ": HTTP " + response.status);
+        error.status = response.status;
+        error.retryAfter = response.headers.get("retry-after");
+        if (error.status === 429 || error.retryAfter) rateLimit = error;
         await response.body?.cancel();
-        throw new Error(source.id + ": HTTP " + response.status);
+        throw error;
       }
       const chunks = [];
       let length = 0;

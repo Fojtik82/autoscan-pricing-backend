@@ -39,15 +39,67 @@ test('access failure checkpoints work and cannot declare a source complete or de
 
 test('Bazos 429 pauses retries until its cooldown has elapsed',async t=>{
   const db=fixture(t);const bazos={id:'bazos_sk',host:'auto.bazos.sk',sitemap:'/sitemap.php',indexMode:'categories'};
-  let current='2026-10-30T00:00:00.000Z',requests=0;
-  const limited=async()=>async()=>{requests++;throw Error('HTTP 429');};
+  let current='2026-10-30T00:00:00.000Z',requests=0,robots=0;
+  const limited=async()=>{
+    robots++;
+    return async()=>{requests++;throw Error('HTTP 429');};
+  };
   let status=await runFullSkImport(db,{sources:[bazos],readerFactory:limited,now:()=>current});
   assert.equal(status.sources[0].phase,'blocked');assert.equal(status.sources[0].retry_at,'2026-10-30T12:00:00.000Z');
   status=await runFullSkImport(db,{sources:[bazos],readerFactory:limited,now:()=>current});
-  assert.equal(requests,1);assert.equal(status.sources[0].phase,'blocked');
+  assert.equal(robots,1);assert.equal(requests,1);assert.equal(status.sources[0].phase,'blocked');
   current='2026-10-30T12:00:00.000Z';
   await runFullSkImport(db,{sources:[bazos],readerFactory:limited,now:()=>current});
   assert.equal(requests,2);
+});
+
+test('Retry-After on Bazos suppresses both hosts, while a completed portal can refresh',async t=>{
+  const db=fixture(t);
+  const bazos={id:'bazos_sk',host:'auto.bazos.sk',sitemap:'/sitemap.php',indexMode:'categories'};
+  const moto={id:'bazos_moto_sk',host:'motocykle.bazos.sk',sitemap:'/sitemap.php',indexMode:'categories'};
+  let current='2026-12-01T00:00:00.000Z';
+  let portalVersion='Old';
+  const readerStarts=[];
+  const readerFactory=async entry=>{
+    readerStarts.push(entry.id);
+    if (entry.id===bazos.id) {
+      assert.equal(entry.requestDelayMs,8000);
+      throw Object.assign(Error('HTTP 429'),{status:429,retryAfter:'86400'});
+    }
+    assert.equal(entry.id,source.id);
+    return async u=>({status:200,html:u.endsWith('root.xml')?sitemap([portalVersion]):page(ad(portalVersion))});
+  };
+  await runFullSkImport(db,{sources:[source,bazos,moto],readerFactory,now:()=>current});
+  current='2026-12-01T18:00:00.000Z';
+  portalVersion='New';
+  const status=await runFullSkImport(db,{sources:[source,bazos,moto],readerFactory,refreshCompleted:true,now:()=>current});
+  assert.equal(status.sources.find(entry=>entry.source===bazos.id).retry_at,'2026-12-02T00:00:00.000Z');
+  assert.equal(status.sources.find(entry=>entry.source===source.id).latest_price_observation_at,current);
+  assert.equal(db.prepare("SELECT last_checked_at FROM vehicle_app WHERE source_id='New'").get().last_checked_at,current);
+  assert.deepEqual(readerStarts.filter(id=>id!==source.id),[bazos.id]);
+});
+
+test('Bazos refresh finds current listings during an unfinished generation and preserves the backlog',async t=>{
+  const db=fixture(t);
+  const bazos={id:'bazos_sk',host:'auto.bazos.sk',sitemap:'/sitemap.php',indexMode:'categories'};
+  const first='2026-12-01T00:00:00.000Z';
+  const second='2026-12-02T00:00:00.000Z';
+  let id=100;
+  const requested=[];
+  const readerFactory=async()=>async u=>{
+    requested.push(u);
+    if (u.includes('/inzerat/')) return {status:410,url:u,html:''};
+    return {status:200,url:u,html:`<h1 class="nadpiskategorie">Auto</h1>Zobrazených 1-1 inzerátov z 1
+      <div class="inzeraty inzeratyflex"><h2 class="nadpis"><a href="/inzerat/${id}/car.php">Alfa Romeo</a></h2></div>`};
+  };
+  await runFullSkImport(db,{sources:[bazos],readerFactory,maxDetails:0,now:()=>first});
+  id=101;
+  requested.length=0;
+  const status=await runFullSkImport(db,{sources:[bazos],readerFactory,maxDetails:1,refreshCompleted:true,now:()=>second});
+  assert.ok(requested.includes('https://auto.bazos.sk/alfa/'));
+  assert.equal(requested.at(-1),'https://auto.bazos.sk/inzerat/101/car.php');
+  assert.deepEqual(status.sources[0].counts,{gone:1,pending:1});
+  assert.equal(status.sources[0].started_at,first);
 });
 
 test('portal equipment, original description and all three vehicle categories survive SQLite and comps',t=>{

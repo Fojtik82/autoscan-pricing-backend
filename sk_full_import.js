@@ -4,6 +4,7 @@ import {pathToFileURL} from 'node:url';
 import {makeReader} from './niche_sources.js';
 import {SK_SOURCES,parseSkListing,parseSkDetail,sitemapLocations,skDetailGone,bazosSkCategorySlugs} from './sk_sources.js';
 import {parseBazosListingPage} from './bazos_scraper.js';
+import {refreshBazosSkPrices} from './sk_bazos_prices.js';
 import {createSkDatabase,saveSkRows,relevantSitemap,reconcileSkMissing} from './sk_import.js';
 import {ensureVehicleDatabase,compressVehicleDatabase} from './vehicle_db_archive.js';
 
@@ -12,11 +13,11 @@ export function ensureCrawlSchema(db) {
     source TEXT PRIMARY KEY, generation TEXT NOT NULL, phase TEXT NOT NULL,
     sitemap_queue TEXT NOT NULL, visited_sitemaps TEXT NOT NULL,
     index_complete INTEGER NOT NULL DEFAULT 0, started_at TEXT NOT NULL, completed_at TEXT,
-    last_error TEXT, last_progress_at TEXT, retry_at TEXT);
+    last_error TEXT, last_progress_at TEXT, retry_at TEXT, last_request_run_at TEXT);
     CREATE TABLE IF NOT EXISTS sk_crawl_queue (
     source TEXT NOT NULL, id TEXT NOT NULL, url TEXT NOT NULL, generation TEXT NOT NULL,
     modified_at TEXT, state TEXT NOT NULL DEFAULT 'pending', checked_at TEXT,
-    attempts INTEGER NOT NULL DEFAULT 0, retry_at TEXT, last_error TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0, retry_at TEXT, last_error TEXT, discovered_at TEXT,
     PRIMARY KEY(source,id));
     CREATE INDEX IF NOT EXISTS sk_crawl_pending ON sk_crawl_queue(source,generation,state,retry_at);
     CREATE TABLE IF NOT EXISTS sk_price_history (
@@ -24,17 +25,31 @@ export function ensureCrawlSchema(db) {
     currency TEXT NOT NULL CHECK(currency='EUR'), PRIMARY KEY(source,id,checked_at));`);
   const columns = db.prepare('PRAGMA table_info(sk_crawl_sources)').all().map(column => column.name);
   if (!columns.includes('retry_at')) db.exec('ALTER TABLE sk_crawl_sources ADD COLUMN retry_at TEXT');
+  if (!columns.includes('last_request_run_at')) db.exec('ALTER TABLE sk_crawl_sources ADD COLUMN last_request_run_at TEXT');
+  if (!db.prepare('PRAGMA table_info(sk_crawl_queue)').all().some(column => column.name === 'discovered_at')) {
+    db.exec('ALTER TABLE sk_crawl_queue ADD COLUMN discovered_at TEXT');
+  }
 }
 
-const BAZOS_REQUEST_DELAY_MS = 2500;
+const BAZOS_REQUEST_DELAY_MS = 8000;
 const BAZOS_429_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 const isBazos = source => source.id === 'bazos_sk' || source.id === 'bazos_moto_sk';
-const isRateLimited = error => /HTTP 429/.test(error.message);
+const isRateLimited = error => error.status === 429 || /HTTP 429\b/.test(error.message);
+
+function retryAfterTime(value, now) {
+  if (!value) return 0;
+  const time = /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value);
+  return Number.isFinite(time) && Number.isFinite(new Date(time).getTime()) ? time : 0;
+}
 
 function blockSource(db, source, error, now) {
-  const retryAt = isBazos(source) && isRateLimited(error)
-    ? new Date(Date.parse(now) + BAZOS_429_COOLDOWN_MS).toISOString()
-    : null;
+  const failedAt = Date.parse(now);
+  const serverRetryAt = retryAfterTime(error.retryAfter, failedAt);
+  const fallback = isRateLimited(error)
+    ? failedAt + (isBazos(source) ? BAZOS_429_COOLDOWN_MS : 60 * 60 * 1000)
+    : 0;
+  const retryTime = Math.max(serverRetryAt, fallback);
+  const retryAt = retryTime > failedAt ? new Date(retryTime).toISOString() : null;
   db.prepare("UPDATE sk_crawl_sources SET phase='blocked',last_error=?,retry_at=? WHERE source=?")
     .run(error.message, retryAt, source.id);
 }
@@ -49,18 +64,22 @@ function startSource(db, source, now) {
 }
 
 export function recordCrawlItems(db, source, generation, items) {
-  const put = db.prepare(`INSERT INTO sk_crawl_queue (source,id,url,generation,modified_at)
-    VALUES (@source,@id,@url,@generation,@modified_at)
+  const put = db.prepare(`INSERT INTO sk_crawl_queue (source,id,url,generation,modified_at,discovered_at)
+    VALUES (@source,@id,@url,@generation,@modified_at,@discovered_at)
     ON CONFLICT(source,id) DO UPDATE SET url=excluded.url,generation=excluded.generation,
-      state=CASE WHEN sk_crawl_queue.generation<>excluded.generation THEN 'pending' ELSE sk_crawl_queue.state END,
+      state=CASE WHEN sk_crawl_queue.generation<>excluded.generation
+        OR (sk_crawl_queue.state='gone' AND excluded.discovered_at>sk_crawl_queue.checked_at)
+        THEN 'pending' ELSE sk_crawl_queue.state END,
       attempts=CASE WHEN sk_crawl_queue.generation<>excluded.generation THEN 0 ELSE sk_crawl_queue.attempts END,
       retry_at=CASE WHEN sk_crawl_queue.generation<>excluded.generation THEN NULL ELSE sk_crawl_queue.retry_at END,
-      modified_at=excluded.modified_at`);
+      modified_at=excluded.modified_at,
+      discovered_at=CASE WHEN sk_crawl_queue.generation<>excluded.generation THEN excluded.discovered_at
+        ELSE COALESCE(excluded.discovered_at,sk_crawl_queue.discovered_at) END`);
   let count=0;
   db.transaction(()=>{
     for(const item of items) {
       if(item?.source!==source.id)continue;
-      put.run({...item,source:source.id,generation,modified_at:item.modified_at??null});count++;
+      put.run({...item,source:source.id,generation,modified_at:item.modified_at??null,discovered_at:item.discovered_at??null});count++;
     }
   })();
   return count;
@@ -87,18 +106,24 @@ export function bazosSkIndexPage(html,url,source) {
     items:parsed.listings.map(item=>parseSkListing(item.url.replace(czHost,source.host)))};
 }
 
-export function crawlStatus(db) {
+export function crawlStatus(db, now = new Date().toISOString()) {
   const sources=db.prepare('SELECT * FROM sk_crawl_sources ORDER BY source').all().map(s=>{
     const counts=Object.fromEntries(db.prepare(`SELECT state,COUNT(*) count FROM sk_crawl_queue
       WHERE source=? AND generation=? GROUP BY state`).all(s.source,s.generation).map(r=>[r.state,r.count]));
     const records=db.prepare(`SELECT vehicle_type,COUNT(*) count FROM vehicle_app
       WHERE source_db=? AND is_active=1 GROUP BY vehicle_type`).all(s.source);
+    const observations=db.prepare(`SELECT COUNT(*) AS fresh_priced_records,
+      MAX(last_checked_at) AS latest_price_observation_at FROM vehicle_app
+      WHERE source_db=? AND is_active=1 AND missing_checks=0 AND market='SK' AND currency='EUR'
+        AND listing_status='priced' AND last_seen_at=last_checked_at
+        AND julianday(last_checked_at) BETWEEN julianday(?,'-48 hours') AND julianday(?,'+5 minutes')`)
+      .get(s.source, now, now);
     return {source:s.source,phase:s.phase,index_complete:Boolean(s.index_complete),
       sitemaps_remaining:JSON.parse(s.sitemap_queue).length,discovered:Object.values(counts).reduce((a,b)=>a+b,0),
-      counts,records,last_error:s.last_error,retry_at:s.retry_at,
+      counts,records,...observations,last_error:s.last_error,retry_at:s.retry_at,
       started_at:s.started_at,completed_at:s.completed_at};
   });
-  return {market:'SK',currency:'EUR',updated_at:new Date().toISOString(),
+  return {market:'SK',currency:'EUR',updated_at:now,
     complete:sources.length===SK_SOURCES.length&&sources.every(s=>s.phase==='complete'),
     blocked:sources.some(s=>s.phase==='blocked'),sources};
 }
@@ -107,31 +132,70 @@ export async function runFullSkImport(db,{sources=SK_SOURCES,readerFactory=makeR
   deadline=Date.now()+210*60000,maxDetails=Infinity,refreshCompleted=false,
   concurrency=2,onCheckpoint=()=>{},now=()=>new Date().toISOString()}={}) {
   ensureCrawlSchema(db);
-  // Each host has its own paced reader. Requests overlap but robots delay applies
-  // to every start on that host, across both detail workers.
-  await Promise.all(sources.map(async source=>{
-    let state=db.prepare('SELECT * FROM sk_crawl_sources WHERE source=?').get(source.id);
+  const getSource = db.prepare('SELECT * FROM sk_crawl_sources WHERE source=?');
+  const bazos = sources.filter(isBazos);
+  // Both Bazoš subdomains share one request stream. A limit on either pauses both.
+  const bazosOnHold = () => ['bazos_sk','bazos_moto_sk'].some(id => getSource.get(id)?.retry_at > now());
+  async function runBazos() {
+    const lastAttempt = new Map(bazos.map(source => [source.id, getSource.get(source.id)?.last_request_run_at ?? '']));
+    bazos.sort((a,b) => lastAttempt.get(a.id).localeCompare(lastAttempt.get(b.id)));
+    for (const [index, source] of bazos.entries()) {
+      if (bazosOnHold() || Date.now() >= deadline) break;
+      const sourceDeadline = Date.now() + Math.floor((deadline - Date.now()) / (bazos.length - index));
+      await runSource(source, sourceDeadline);
+    }
+  }
+  async function runSource(source, sourceDeadline) {
+    let state=getSource.get(source.id);
+    if (Date.now() >= sourceDeadline || state?.retry_at > now()) return;
     if(!state||state.phase==='complete'&&refreshCompleted)state=startSource(db,source,now());
     if(state.phase==='complete')return;
+    if (isBazos(source)) {
+      db.prepare('UPDATE sk_crawl_sources SET last_request_run_at=? WHERE source=?').run(now(),source.id);
+    }
     let read;
     try { read=await readerFactory({...source,maxResponseBytes:32*1024*1024,
       requestDelayMs:isBazos(source) ? BAZOS_REQUEST_DELAY_MS : 600}); }
     catch(e){blockSource(db,source,e,now());return;}
     if(state.phase==='blocked') {
-      if(state.retry_at && state.retry_at>now()) return;
       db.prepare("UPDATE sk_crawl_sources SET phase=?,last_error=NULL,retry_at=NULL WHERE source=?")
         .run(state.index_complete?'details':'index',source.id);
-      state=db.prepare('SELECT * FROM sk_crawl_sources WHERE source=?').get(source.id);
+      state=getSource.get(source.id);
     }
     const queue=JSON.parse(state.sitemap_queue),visited=new Set(JSON.parse(state.visited_sitemaps));
-    while(queue.length&&Date.now()<deadline) {
+    if (isBazos(source) && refreshCompleted && state.index_complete) {
+      // Revisit recent category pages even while the old detail queue is still running.
+      for (const slug of bazosSkCategorySlugs(source)) {
+        if (Date.now() >= sourceDeadline) break;
+        const url='https://'+source.host+'/'+slug+'/';
+        let page;
+        try {
+          page=await read(url);
+        } catch(e) { blockSource(db,source,e,now());return; }
+        if (page.status!==200 || new URL(page.url ?? url).pathname!==new URL(url).pathname) continue;
+        let category;
+        try { category=bazosSkIndexPage(page.html,url,source); }
+        catch(e) {
+          console.warn('SK_BAZOS_CATEGORY_SKIPPED '+JSON.stringify({source:source.id,slug,error:e.message}));
+          continue;
+        }
+        const checked=now();
+        recordCrawlItems(db,source,state.generation,category.items.map(item => ({...item,discovered_at:checked})));
+        refreshBazosSkPrices(db,source,page.html,page.url ?? url,checked);
+        onCheckpoint();
+      }
+    }
+    while(queue.length&&Date.now()<sourceDeadline) {
       const url=queue[0]; if(visited.has(url)){queue.shift();continue;}
       try {
         const page=await read(url); if(page.status!==200)throw Error('Sitemap HTTP '+page.status);
         if(source.indexMode==='categories'&&!new URL(url).pathname.includes('sitemap')){
           const category=bazosSkIndexPage(page.html,url,source);
-          recordCrawlItems(db,source,state.generation,category.items);
           const pieces=new URL(url).pathname.split('/').filter(Boolean);
+          const checked=now();
+          recordCrawlItems(db,source,state.generation,pieces.length===1
+            ? category.items.map(item => ({...item,discovered_at:checked})) : category.items);
+          refreshBazosSkPrices(db,source,page.html,page.url ?? url,checked);
           if(pieces.length===1){
             for(let offset=20;offset<Math.min(category.total,20000);offset+=20){
               const next='https://'+source.host+'/'+pieces[0]+'/'+offset+'/';
@@ -158,15 +222,18 @@ export async function runFullSkImport(db,{sources=SK_SOURCES,readerFactory=makeR
     db.prepare("UPDATE sk_crawl_sources SET phase='details',index_complete=1 WHERE source=?").run(source.id);
     const items=db.prepare(`SELECT * FROM sk_crawl_queue WHERE source=? AND generation=?
       AND state IN ('pending','error') AND (retry_at IS NULL OR retry_at<=?)
-      ORDER BY attempts,id LIMIT ?`).all(source.id,state.generation,now(),Number.isFinite(maxDetails)?maxDetails:2147483647);
+      ORDER BY attempts,discovered_at DESC,modified_at DESC,
+        CASE WHEN ? THEN CAST(id AS INTEGER) END DESC,id LIMIT ?`)
+      .all(source.id,state.generation,now(),Number(isBazos(source)),Number.isFinite(maxDetails)?maxDetails:2147483647);
     const taxonomy=db.prepare('SELECT DISTINCT brand,model FROM vehicle_app').all();
     let cursor=0,consecutiveErrors=0,blocked=false,processed=0;
     const mark=db.prepare('UPDATE sk_crawl_queue SET state=?,checked_at=?,attempts=attempts+1,retry_at=?,last_error=? WHERE source=? AND id=?');
-    await Promise.all(Array.from({length:Math.max(1,Math.min(2,concurrency))},async()=>{
-      while(cursor<items.length&&Date.now()<deadline&&!blocked){
-        const item=items[cursor++];const checked=now();
+    await Promise.all(Array.from({length:isBazos(source)?1:Math.max(1,Math.min(2,concurrency))},async()=>{
+      while(cursor<items.length&&Date.now()<sourceDeadline&&!blocked){
+        const item=items[cursor++];
         try {
           const detail=await read(item.url);
+          const checked=now();
           if([404,410].includes(detail.status)||skDetailGone(detail.html)){
             db.prepare('UPDATE vehicle_app SET is_active=0,last_checked_at=?,inactive_at=? WHERE source_db=? AND source_id=?').run(checked,checked,source.id,item.id);
             mark.run('gone',checked,null,null,source.id,item.id);
@@ -181,9 +248,11 @@ export async function runFullSkImport(db,{sources=SK_SOURCES,readerFactory=makeR
           if(processed%250===0)console.log('SK_FULL_PROGRESS '+JSON.stringify({source:source.id,processed,total:indexCount}));
         }catch(e){
           consecutiveErrors++;
-          const retry=new Date(Date.now()+Math.min(6*3600000,60000*2**Math.min(item.attempts,8))).toISOString();
-          mark.run('error',checked,retry,e.message,source.id,item.id);
-          if(item.attempts>=4||consecutiveErrors>=5||/robots disallows|access challenge|HTTP (401|403|429)/.test(e.message)){
+          const checked=now();
+          const retry=new Date(Date.parse(checked)+Math.min(6*3600000,60000*2**Math.min(item.attempts,8))).toISOString();
+          // A rate limit applies to the host, so leave the listing retry budget alone.
+          if (!isBazos(source) || !isRateLimited(e)) mark.run('error',checked,retry,e.message,source.id,item.id);
+          if(consecutiveErrors>=5||isRateLimited(e)||e.retryAfter||/robots disallows|access challenge|HTTP (401|403)/.test(e.message)){
             blocked=true;blockSource(db,source,e,checked);
           }
         }
@@ -197,8 +266,9 @@ export async function runFullSkImport(db,{sources=SK_SOURCES,readerFactory=makeR
       db.prepare('INSERT OR REPLACE INTO sk_source_runs VALUES (?,?,?,?,?,?)').run(source.id,now(),indexCount,1,processed,0);
       db.prepare("UPDATE sk_crawl_sources SET phase='complete',completed_at=?,last_error=NULL WHERE source=?").run(now(),source.id);
     }
-  }));
-  return crawlStatus(db);
+  }
+  await Promise.all([runBazos(),...sources.filter(source => !isBazos(source)).map(source => runSource(source,deadline))]);
+  return crawlStatus(db,now());
 }
 
 async function main(){
@@ -212,7 +282,7 @@ async function main(){
   try {
     status=await runFullSkImport(db,{deadline:Date.now()+minutes*60000,
       maxDetails:process.env.SK_BATCH_DETAILS?Number(process.env.SK_BATCH_DETAILS):Infinity,
-      refreshCompleted:process.env.SK_REFRESH_COMPLETED==='1'&&crawlStatus(db).complete});
+      refreshCompleted:process.env.SK_REFRESH_COMPLETED==='1'});
   }finally{db.close();await compressVehicleDatabase(filename,{splitBytes:48*1024*1024});}
   const statusFile=path.join(path.dirname(filename),'sk-import-status.json');
   fs.writeFileSync(statusFile,JSON.stringify(status,null,2)+'\n');
