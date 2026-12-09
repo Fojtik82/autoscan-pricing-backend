@@ -1,7 +1,8 @@
 {
   "market": "SK",
   "currency": "EUR",
-  "updated_at": "2026-12-09T09:20:28.173Z",
+  "vehicle_scope": "passenger",
+  "updated_at": "2026-12-09T10:20:46.014Z",
   "complete": false,
   "blocked": false,
   "sources": [
@@ -10,32 +11,25 @@
       "phase": "details",
       "index_complete": true,
       "sitemaps_remaining": 0,
-      "discovered": 50959,
+      "discovered": 44481,
       "counts": {
-        "done": 2203,
-        "gone": 17,
-        "pending": 48708,
-        "rejected": 31
+        "done": 469,
+        "error": 6,
+        "gone": 1,
+        "pending": 43989,
+        "rejected": 16
       },
       "records": [
         {
-          "vehicle_type": "commercial",
-          "count": 3868
-        },
-        {
-          "vehicle_type": "motorcycle",
-          "count": 1237
-        },
-        {
           "vehicle_type": "passenger",
-          "count": 45298
+          "count": 45401
         }
       ],
-      "fresh_priced_records": 2189,
-      "latest_price_observation_at": "2026-12-09T09:20:27.109Z",
+      "fresh_priced_records": 2257,
+      "latest_price_observation_at": "2026-12-09T10:20:43.852Z",
       "last_error": null,
       "retry_at": null,
-      "started_at": "2026-12-09T08:48:29.449Z",
+      "started_at": "2026-12-09T10:14:43.180Z",
       "completed_at": null
     },
     {
@@ -43,89 +37,45 @@
       "phase": "details",
       "index_complete": true,
       "sitemaps_remaining": 0,
-      "discovered": 31708,
+      "discovered": 26619,
       "counts": {
-        "done": 1414,
-        "error": 2,
-        "gone": 3,
-        "pending": 30240,
-        "rejected": 49
+        "done": 220,
+        "error": 5,
+        "pending": 26394
       },
       "records": [
-        {
-          "vehicle_type": "commercial",
-          "count": 2430
-        },
-        {
-          "vehicle_type": "motorcycle",
-          "count": 907
-        },
         {
           "vehicle_type": "passenger",
-          "count": 26208
+          "count": 26270
         }
       ],
-      "fresh_priced_records": 1410,
-      "latest_price_observation_at": "2026-12-09T09:20:27.494Z",
+      "fresh_priced_records": 1351,
+      "latest_price_observation_at": "2026-12-09T10:20:46.007Z",
       "last_error": null,
       "retry_at": null,
-      "started_at": "2026-12-09T08:48:29.450Z",
-      "completed_at": null
-    },
-    {
-      "source": "bazos_moto_sk",
-      "phase": "details",
-      "index_complete": true,
-      "sitemaps_remaining": 0,
-      "discovered": 22295,
-      "counts": {
-        "done": 70,
-        "error": 100,
-        "gone": 154,
-        "pending": 17097,
-        "rejected": 4874
-      },
-      "records": [
-        {
-          "vehicle_type": "motorcycle",
-          "count": 17124
-        }
-      ],
-      "fresh_priced_records": 24,
-      "latest_price_observation_at": "2026-12-09T09:20:28.166Z",
-      "last_error": null,
-      "retry_at": null,
-      "started_at": "2026-10-18T12:42:21.036Z",
+      "started_at": "2026-12-09T10:14:43.181Z",
       "completed_at": null
     },
     {
       "source": "bazos_sk",
-      "phase": "details",
-      "index_complete": true,
-      "sitemaps_remaining": 0,
-      "discovered": 108918,
+      "phase": "index",
+      "index_complete": false,
+      "sitemaps_remaining": 4996,
+      "discovered": 1439,
       "counts": {
-        "done": 14382,
-        "error": 86,
-        "gone": 70,
-        "pending": 85707,
-        "rejected": 8673
+        "pending": 1439
       },
       "records": [
-        {
-          "vehicle_type": "commercial",
-          "count": 8228
-        },
         {
           "vehicle_type": "passenger",
           "count": 80621
         }
       ],
-      "fresh_priced_records": 45,
-      "latest_price_observation_at": "2026-12-09T09:12:59.613Z",
+      "fresh_priced_records": 12,
+      "latest_price_observation_at": "2026-12-09T10:19:16.048Z",
       "last_error": null,
       "retry_at": null,
-      "started_at": "2026-10-18T12:42:15.669Z",
+      "started_at": "2026-12-09T10:14:43.179Z",
       "completed_at": null
     }
   ]
