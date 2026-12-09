@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeReader } from './niche_sources.js';
-import { SK_SOURCES, parseSkDetail } from './sk_sources.js';
+import { SK_PASSENGER_SOURCES, parseSkPassengerDetail } from './sk_sources.js';
 import { createSkDatabase, saveSkRows } from './sk_import.js';
 import { compressVehicleDatabase } from './vehicle_db_archive.js';
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -12,11 +12,11 @@ const examples = [
   'https://www.autovia.sk/detail/308-allure-12-pt-130k-eat8/Am35_Tc-rqO/',
 ];
 const rows = [];
-for (let i=0;i<SK_SOURCES.length;i++) {
-  const source = SK_SOURCES[i];
+for (let i=0;i<SK_PASSENGER_SOURCES.length;i++) {
+  const source = SK_PASSENGER_SOURCES[i];
   const read = await makeReader(source);
   const detail = await read(examples[i]);
-  const row = parseSkDetail(detail.html,detail.url,[{brand:'Volkswagen',model:'Golf'}]);
+  const row = parseSkPassengerDetail(detail.html,detail.url,[{brand:'Volkswagen',model:'Golf'}]);
   if (!row) throw Error('Live parser failed: '+source.id);
   rows.push(row);
   console.log(JSON.stringify({source:source.id,brand:row.brand,model:row.model,year:row.year,price:row.price,currency:row.currency}));

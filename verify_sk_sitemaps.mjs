@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import { makeReader } from './niche_sources.js';
-import { SK_SOURCES } from './sk_sources.js';
+import { SK_PASSENGER_SOURCES } from './sk_sources.js';
 import { discoverSkListings } from './sk_import.js';
 const sources=[];
-for(const source of SK_SOURCES){
+for(const source of SK_PASSENGER_SOURCES){
   console.log('Checking sitemap discovery: '+source.id);
   const read=await makeReader({...source,maxResponseBytes:32*1024*1024});
   const result=await discoverSkListings(source,read);

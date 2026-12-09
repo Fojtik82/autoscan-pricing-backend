@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { normalizePowertrain } from './vehicle_variant.js';
 import { extractSkBazosYear } from './sk_bazos_year.js';
 import { isSkMonthlyPrice } from './sk_listing_price.js';
+import { SK_PASSENGER_SOURCE_IDS, SK_PASSENGER_TYPE } from './market_routing.js';
 
 // Shared make/model names contain no price observations or market database.
 const genericTaxonomy = JSON.parse(fs.readFileSync(new URL('./vehicle_taxonomy.json', import.meta.url), 'utf8'));
@@ -19,6 +20,7 @@ export const SK_SOURCES = [
   { id: 'autovia', host: 'www.autovia.sk', sitemap: '/sitemapindex/sitemap-listings-index-sk.xml' },
   { id: 'bazos_moto_sk', host: 'motocykle.bazos.sk', sitemap: '/sitemap.php', indexMode:'categories' },
 ];
+export const SK_PASSENGER_SOURCES = SK_SOURCES.filter(source => SK_PASSENGER_SOURCE_IDS.includes(source.id));
 export const SK_VEHICLE_CATEGORIES = {
   passenger: ['osobne-vozidla', 'suv-terenne-vozidla', 'veterany'],
   motorcycle: ['motocykle', 'vodne-snezne-skutre-stvorkolky'],
@@ -35,7 +37,7 @@ const BAZOS_CAR_SLUGS = new Set(['alfa','audi','bmw','citroen','dacia','fiat','f
 const BAZOS_UTILITY_SLUGS = new Set(['dodavka','mikrobus','pickup','autobusy','karavany','nakladne','ostatniuzitkova','havarovanauzitkova']);
 const BAZOS_MOTO_SLUGS = new Set(['cestne','cestovne','enduro','chopper','minibike','mopedy','skutre','vodne','snezne','stvorkolky','trojkolky','veterany']);
 export function bazosSkCategorySlugs(source) {
-  return source.id === 'bazos_moto_sk' ? [...BAZOS_MOTO_SLUGS] : [...BAZOS_CAR_SLUGS,...BAZOS_UTILITY_SLUGS];
+  return source.id === 'bazos_sk' ? [...BAZOS_CAR_SLUGS] : [];
 }
 export const foldSk = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -213,4 +215,9 @@ export function parseSkDetail(html, url, taxonomyRows = emptyRows, now = new Dat
     trim_norm: foldSk([row.title,row.equipment,row.other_equipment,row.description].filter(Boolean).join(' ')),
     listing_status: row.price && row.year ? 'priced' : row.price ? 'missing_year' : 'unpriced',
     missing_checks: 0, missing_since: null, inactive_at: null };
+}
+
+export function parseSkPassengerDetail(...args) {
+  const row = parseSkDetail(...args);
+  return row?.vehicle_type === SK_PASSENGER_TYPE && SK_PASSENGER_SOURCE_IDS.includes(row.source_db) ? row : null;
 }

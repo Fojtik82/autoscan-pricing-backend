@@ -1,5 +1,6 @@
 import { decodeHtmlEntities, normalizeBazosText } from './bazos_scraper.js';
 import { parseSkListing } from './sk_sources.js';
+import { SK_PASSENGER_SQL } from './market_routing.js';
 
 const BAZOS_SK_HOSTS = { bazos_sk: 'auto.bazos.sk', bazos_moto_sk: 'motocykle.bazos.sk' };
 
@@ -66,7 +67,7 @@ export function refreshBazosSkPrices(db, source, html, pageUrl, checked) {
   if (observations.size === 0) return 0;
 
   const find = db.prepare(`SELECT source_url,title,year,last_checked_at FROM vehicle_app
-    WHERE source_db=? AND source_id=? AND market='SK' AND currency='EUR' AND is_active=1`);
+    WHERE source_db=? AND source_id=? AND market='SK' AND currency='EUR' AND is_active=1 AND ${SK_PASSENGER_SQL}`);
   const update = db.prepare(`UPDATE vehicle_app SET price=?,last_seen_at=?,last_checked_at=?,
     missing_checks=0,missing_since=NULL,listing_status=?
     WHERE source_db=? AND source_id=?`);

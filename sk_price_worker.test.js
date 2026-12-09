@@ -16,7 +16,7 @@ async function fixture(t, options) {
   saveSkRows(db,[10000,15000,20000].map((price,i)=>({
     source_db:'autobazar_eu',source_id:'Worker'+i,
     source_url:'https://www.autobazar.eu/detail/skoda-kamiq/Worker'+i+'/',
-    market:'SK',currency:'EUR',brand:'Skoda',model:'Kamiq',year:'2021',
+    market:'SK',currency:'EUR',brand:'Skoda',model:'Kamiq',year:'2021',vehicle_type:'passenger',
     price:String(price),brand_norm:'skoda',model_norm:'kamiq',title:'Skoda Kamiq',
     motor_norm:'',trim_norm:'',kw:'81',drive:'Predni',drive_norm:'predni',
     last_seen_at:now,last_checked_at:now,is_active:1,missing_checks:0,

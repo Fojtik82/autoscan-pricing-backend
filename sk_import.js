@@ -3,7 +3,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
 import { makeReader } from './niche_sources.js';
-import { SK_SOURCES, parseSkListing, sitemapLocations, parseSkDetail, skDetailGone } from './sk_sources.js';
+import { SK_PASSENGER_SOURCES, parseSkListing, sitemapLocations, parseSkPassengerDetail, skDetailGone } from './sk_sources.js';
+import { SK_PASSENGER_SOURCE_IDS, SK_PASSENGER_SQL, SK_PASSENGER_TYPE } from './market_routing.js';
 import { compressVehicleDatabase, ensureVehicleDatabase } from './vehicle_db_archive.js';
 import { createSkSearchIndexes } from './sk_search_indexes.js';
 
@@ -28,9 +29,12 @@ export function createSkDatabase(filename) {
     missing_checks INTEGER NOT NULL DEFAULT 0, UNIQUE(source_db,source_id));
     CREATE INDEX IF NOT EXISTS sk_vehicle_search ON vehicle_app(brand_norm,model_norm,year);
     CREATE TABLE IF NOT EXISTS sk_source_runs (source TEXT PRIMARY KEY, checked_at TEXT,
-      index_count INTEGER, index_complete INTEGER, parsed_count INTEGER, detail_errors INTEGER);`);
+      index_count INTEGER, index_complete INTEGER, parsed_count INTEGER, detail_errors INTEGER, vehicle_scope TEXT);`);
   const columns = new Set(db.prepare('PRAGMA table_info(vehicle_app)').all().map(c => c.name));
   for (const field of FIELDS) if (!columns.has(field)) db.exec(`ALTER TABLE vehicle_app ADD COLUMN ${field} TEXT`);
+  if (!db.prepare('PRAGMA table_info(sk_source_runs)').all().some(column => column.name === 'vehicle_scope')) {
+    db.exec('ALTER TABLE sk_source_runs ADD COLUMN vehicle_scope TEXT');
+  }
   createSkSearchIndexes(db);
   return db;
 }
@@ -54,22 +58,23 @@ export function saveSkRows(db, rows) {
 
 export function reconcileSkMissing(db, source, liveIds, { complete, now, threshold = 3 } = {}) {
   if (!complete || liveIds.size === 0) return 0;
-  const previous = db.prepare('SELECT index_count FROM sk_source_runs WHERE source=? AND index_complete=1').get(source);
+  const previous = db.prepare('SELECT index_count FROM sk_source_runs WHERE source=? AND index_complete=1 AND vehicle_scope=?')
+    .get(source, SK_PASSENGER_TYPE);
   if (previous && liveIds.size < previous.index_count * 0.9) return 0;
   let marked = 0;
   const missing = db.prepare(`UPDATE vehicle_app SET missing_checks=missing_checks+1,
     missing_since=COALESCE(missing_since,?), is_active=CASE WHEN missing_checks+1>=? THEN 0 ELSE is_active END,
     inactive_at=CASE WHEN missing_checks+1>=? THEN ? ELSE inactive_at END WHERE rowid=?`);
   db.transaction(() => {
-    for (const row of db.prepare('SELECT rowid,source_id FROM vehicle_app WHERE source_db=?').all(source)) {
+    for (const row of db.prepare(`SELECT rowid,source_id FROM vehicle_app WHERE source_db=? AND ${SK_PASSENGER_SQL}`).all(source)) {
       if (!liveIds.has(row.source_id)) { missing.run(now, threshold, threshold, now, row.rowid); marked++; }
     }
   })();
   return marked;
 }
 
-export const relevantSitemap = (source, url) => source.id.startsWith('bazos_') ||
-  /sitemap-listings-(?:osobne-vozidla|suv-terenne-vozidla|uzitkove-vozidla-do-3-5t|motocykle|veterany|vodne-snezne-skutre-stvorkolky|nakladne-vozidla-3-5-7-5t|nakladne-vozidla-nad-7-5t|tahace-a-kamiony|autobusy|obytne-privesy-autokaravany-bufety)-sk(?:-\d+)?\.xml$/.test(new URL(url).pathname);
+export const relevantSitemap = (source, url) => source.id === 'bazos_sk' ||
+  /sitemap-listings-(?:osobne-vozidla|suv-terenne-vozidla|veterany)-sk(?:-\d+)?\.xml$/.test(new URL(url).pathname);
 
 export async function discoverSkListings(source, read, { maxSitemaps = 500 } = {}) {
   const queue = [`https://${source.host}${source.sitemap}`];
@@ -97,9 +102,9 @@ export async function discoverSkListings(source, read, { maxSitemaps = 500 } = {
 }
 
 export async function updateSkSources(db, { maxDetails = 5000, maxSitemaps = 500,
-  sources = SK_SOURCES, taxonomyRows = [], readerFactory = makeReader, dryRun = false } = {}) {
+  sources = SK_PASSENGER_SOURCES, taxonomyRows = [], readerFactory = makeReader, dryRun = false } = {}) {
   const summaries = [];
-  for (const source of sources) {
+  for (const source of sources.filter(source => SK_PASSENGER_SOURCE_IDS.includes(source.id))) {
     const now = new Date().toISOString();
     const summary = { source: source.id, market: 'SK', currency: 'EUR', ok: false, index_complete: false,
       index_count: 0, details_checked: 0, parsed: 0, rejected: 0, errors: 0, missing: 0, limited: false };
@@ -121,11 +126,12 @@ export async function updateSkSources(db, { maxDetails = 5000, maxSitemaps = 500
           const detail = await read(item.url);
           summary.details_checked++;
           if ([404,410].includes(detail.status) || skDetailGone(detail.html)) {
-            if (!dryRun) db.prepare('UPDATE vehicle_app SET is_active=0,inactive_at=?,last_checked_at=? WHERE source_db=? AND source_id=?')
+            if (!dryRun) db.prepare(`UPDATE vehicle_app SET is_active=0,inactive_at=?,last_checked_at=?
+              WHERE source_db=? AND source_id=? AND ${SK_PASSENGER_SQL}`)
               .run(now, now, source.id, item.id);
             continue;
           }
-          const row = parseSkDetail(detail.html, item.url, taxonomyRows, now);
+          const row = parseSkPassengerDetail(detail.html, item.url, taxonomyRows, now);
           if (!row) { summary.rejected++; continue; }
           if (!dryRun) saveSkRows(db, [row]);
           summary.parsed++;
@@ -134,10 +140,12 @@ export async function updateSkSources(db, { maxDetails = 5000, maxSitemaps = 500
       if (!dryRun) {
         summary.missing = reconcileSkMissing(db, source.id, new Set(index.listings.keys()), { complete: index.complete, now });
         // Keep the last good coverage baseline on an incomplete or suspicious run.
-        const previous = db.prepare('SELECT index_count FROM sk_source_runs WHERE source=?').get(source.id);
+        const previous = db.prepare('SELECT index_count FROM sk_source_runs WHERE source=? AND vehicle_scope=?')
+          .get(source.id, SK_PASSENGER_TYPE);
         const safe = index.complete && (!previous || index.listings.size >= previous.index_count * 0.9);
-        if (safe) db.prepare(`INSERT OR REPLACE INTO sk_source_runs VALUES (?,?,?,?,?,?)`)
-          .run(source.id, now, index.listings.size, 1, summary.parsed, summary.errors);
+        if (safe) db.prepare(`INSERT OR REPLACE INTO sk_source_runs
+          (source,checked_at,index_count,index_complete,parsed_count,detail_errors,vehicle_scope) VALUES (?,?,?,?,?,?,?)`)
+          .run(source.id, now, index.listings.size, 1, summary.parsed, summary.errors, SK_PASSENGER_TYPE);
       }
       summary.ok = index.complete && summary.errors === 0 &&
         (summary.details_checked === 0 || summary.parsed > 0);

@@ -29,13 +29,14 @@ function fixture(t) {
 
 function add(db, id, {
   source = cars, year = '2020', title = 'Škoda Octavia', active = 1, currency = 'EUR', lastChecked = previous,
+  vehicleType = 'passenger',
 } = {}) {
   db.prepare(`INSERT INTO vehicle_app
     (source_db,source_id,source_url,title,year,description,price,market,currency,last_seen_at,last_checked_at,
-     is_active,missing_checks,missing_since,listing_status)
-    VALUES (?,?,?,?,?,'Saved details','10000','SK',?,?,?, ?,1,?,'priced')`)
+     is_active,missing_checks,missing_since,listing_status,vehicle_type)
+    VALUES (?,?,?,?,?,'Saved details','10000','SK',?,?,?, ?,1,?,'priced',?)`)
     .run(source.id, String(id), 'https://' + source.host + detail(id), title, year, currency,
-      lastChecked, lastChecked, active, previous);
+      lastChecked, lastChecked, active, previous, vehicleType);
 }
 
 function row(db, id, source = cars) {
@@ -65,16 +66,26 @@ test('confirms exact card price, recovers missing flag and preserves detail fiel
 
 test('records an explicitly withdrawn asking price and deduplicates matching cards', t => {
   const db = fixture(t);
-  add(db, 102, { source: bikes, title: 'Honda CB 1100' });
-  add(db, 103, { source: bikes, year: null, title: 'Honda CB 1100' });
-  const noPrice = card(102, 'Honda CB 1100', 'Ponúknite');
-  const html = noPrice + noPrice + card(103, 'Honda CB 1100', '9800 EUR');
-  assert.equal(refreshBazosSkPrices(db, bikes, html, pageUrl(bikes), checked), 2);
-  assert.equal(row(db, 102, bikes).price, null);
-  assert.equal(row(db, 102, bikes).listing_status, 'unpriced');
-  assert.equal(row(db, 103, bikes).listing_status, 'missing_year');
+  add(db, 102);
+  add(db, 103, { year: null });
+  const noPrice = card(102, 'Škoda Octavia', 'Ponúknite');
+  const html = noPrice + noPrice + card(103, 'Škoda Octavia', '9800 EUR');
+  assert.equal(refreshBazosSkPrices(db, cars, html, pageUrl(), checked), 2);
+  assert.equal(row(db, 102).price, null);
+  assert.equal(row(db, 102).listing_status, 'unpriced');
+  assert.equal(row(db, 103).listing_status, 'missing_year');
   assert.deepEqual(db.prepare('SELECT id FROM sk_price_history').all(), [{ id: '103' }]);
   assert.equal(refreshBazosSkPrices(db, bikes, html, pageUrl(bikes), checked), 0);
+});
+
+test('preserves saved vans and motorcycle rows without refreshing their card prices', t => {
+  const db = fixture(t);
+  add(db, 101, {title:'Ford Transit',vehicleType:'commercial'});
+  add(db, 102, {source:bikes,title:'Honda CB',vehicleType:'motorcycle'});
+  assert.equal(refreshBazosSkPrices(db,cars,card(101,'Ford Transit','14000 EUR'),pageUrl(),checked),0);
+  assert.equal(refreshBazosSkPrices(db,bikes,card(102,'Honda CB','5500 EUR'),pageUrl(bikes),checked),0);
+  assert.equal(row(db,101).last_checked_at,previous);
+  assert.equal(row(db,102,bikes).last_checked_at,previous);
 });
 
 test('does not refresh wrong identity, conflicting prices, unsupported quotes or inactive rows', t => {

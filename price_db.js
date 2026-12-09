@@ -3,6 +3,7 @@ import { normalizePowertrain, matchesEdition, matchesEngine } from "./vehicle_va
 import { countMarketSources, marketSourceId } from "./source_identity.js";
 import { extractSkBazosYear } from "./sk_bazos_year.js";
 import { isSkMonthlyPrice } from "./sk_listing_price.js";
+import { SK_PASSENGER_SQL, SK_PASSENGER_TYPE } from "./market_routing.js";
 import Database from "better-sqlite3";
 
 const TABLE_CANDIDATES = [
@@ -319,10 +320,10 @@ export function initVehicleDb(dbPath, { market = 'CZ' } = {}) {
     .every((column) => columns.has(column));
   if (market === 'SK' && (!supportsFreshness || !columns.has('market') || !columns.has('currency')))
     throw new Error('SK database requires market, currency and lifecycle fields');
+  const skScope = columns.has('vehicle_type') && columns.has('source_db') ? SK_PASSENGER_SQL : '0';
   function marketWhere(where) {
-    if (market === 'SK') return where + ` AND market='SK' AND currency='EUR'
+    if (market === 'SK') return where + ` AND ${skScope} AND market='SK' AND currency='EUR'
       AND (source_url LIKE 'https://auto.bazos.sk/inzerat/%'
-        OR source_url LIKE 'https://motocykle.bazos.sk/inzerat/%'
         OR source_url LIKE 'https://www.autobazar.eu/detail/%'
         OR source_url LIKE 'https://www.autobazar.eu/detail-nove-auto/%'
         OR source_url LIKE 'https://www.autovia.sk/detail/%'
@@ -546,6 +547,7 @@ export function initVehicleDb(dbPath, { market = 'CZ' } = {}) {
   }
 
   function health() {
+    const scope = market === 'SK' ? ` WHERE ${skScope}` : '';
     const count = supportsActiveFlag
       ? db.prepare(
         `SELECT COUNT(*) AS count,
@@ -553,9 +555,9 @@ export function initVehicleDb(dbPath, { market = 'CZ' } = {}) {
                   AS active_count,
                 SUM(CASE WHEN COALESCE(CAST(is_active AS INTEGER), 1) = 0 THEN 1 ELSE 0 END)
                   AS inactive_count
-           FROM ${JSON.stringify(table)}`,
+           FROM ${JSON.stringify(table)}${scope}`,
       ).get()
-      : db.prepare(`SELECT COUNT(*) AS count FROM ${JSON.stringify(table)}`).get();
+      : db.prepare(`SELECT COUNT(*) AS count FROM ${JSON.stringify(table)}${scope}`).get();
     return {
       ok: true,
       path: resolvedPath,
@@ -564,7 +566,7 @@ export function initVehicleDb(dbPath, { market = 'CZ' } = {}) {
       active_count: supportsActiveFlag ? count.active_count : count.count,
       inactive_count: supportsActiveFlag ? count.inactive_count : 0,
       active_filter: supportsActiveFlag,
-      ...(market === 'SK' ? { search_index_ready: Boolean(db.prepare(
+      ...(market === 'SK' ? { vehicle_scope: SK_PASSENGER_TYPE, search_index_ready: Boolean(db.prepare(
         "SELECT 1 FROM sqlite_master WHERE type='index' AND name='sk_vehicle_brand_lower'"
       ).get()) } : {}),
     };

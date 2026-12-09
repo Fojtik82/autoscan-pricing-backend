@@ -85,6 +85,26 @@ test('SK estimates use EUR, exclude stale/CZ rows and deduplicate shared vehicle
   const cz = initVehicleDb(filename); readers.push(cz);
   assert.equal(cz.findComps(input,100).every(r=>r.url.includes('sauto.cz')),true);
 });
+test('SK legacy vans, motorcycles and unclassified vehicles never become comparables or health inventory', t => {
+  const {db,filename,readers} = fixture(t);
+  const record=(id,type,price,category)=>({...parseSkDetail(page(id,price),url(id)),vehicle_type:type,category});
+  const cars=[record('Car1','passenger',10000),record('SUV','passenger',15000,'SUV / Terénne vozidlá'),
+    record('Car2','passenger',20000)];
+  saveSkRows(db,[...cars,record('Moto','motorcycle',1000),record('Van','commercial',2000),record('Old',null,3000),
+    {...record('21','passenger',4000),source_db:'bazos_moto_sk',source_url:'https://motocykle.bazos.sk/inzerat/21/x.php'}]);
+  const sk=initVehicleDb(filename,{market:'SK'}); readers.push(sk);
+  const input={brand:'Skoda',model:'Octavia',year:2020};
+  assert.equal(sk.estimatePrice(input).price,15000);
+  assert.equal(sk.estimatePrice(input).count,3);
+  for (const mode of [undefined,'trend']) {
+    const offers=sk.findComps({...input,mode},20);
+    assert.deepEqual(offers.map(row=>row.price).sort(),[10000,15000,20000]);
+    assert.ok(offers.every(row=>row.vehicle_type==='passenger'));
+  }
+  assert.equal(sk.health().vehicle_scope,'passenger');
+  assert.equal(sk.health().count,3);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM vehicle_app').get().n,7);
+});
 test('SK estimates and comparables exclude damaged vehicles and legacy Bazos publication years', t => {
   const {db,filename,readers} = fixture(t);
   const normal = [10000,15000,20000].map((p,i)=>parseSkDetail(page('A'+i,p),url('A'+i)));

@@ -1,5 +1,5 @@
 import { makeReader } from './niche_sources.js';
-import { SK_SOURCES, parseSkListing, parseSkDetail } from './sk_sources.js';
+import { SK_PASSENGER_SOURCES, parseSkListing, parseSkPassengerDetail } from './sk_sources.js';
 import { createSkDatabase, saveSkRows } from './sk_import.js';
 import { compressVehicleDatabase } from './vehicle_db_archive.js';
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ const filename=path.join(root,'data','vehicles_sk.db');
 const db=createSkDatabase(filename);
 const summaries=[];
 try {
-  for(const source of SK_SOURCES){
+  for(const source of SK_PASSENGER_SOURCES){
     const summary={source:source.id,parsed:0,rejected:0,errors:0,coverage:'category_pages_partial'};
     const read=await makeReader(source);
     const candidates=new Map();
@@ -31,7 +31,7 @@ try {
     for(const item of [...candidates.values()].slice(0,150)){
       try{
         const detail=await read(item.url);
-        const row=parseSkDetail(detail.html,item.url);
+        const row=parseSkPassengerDetail(detail.html,item.url);
         if(row){saveSkRows(db,[row]);summary.parsed++;}
         else summary.rejected++;
       }catch(e){summary.errors++;summary.last_error=e.message;}

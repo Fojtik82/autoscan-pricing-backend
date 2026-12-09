@@ -12,7 +12,7 @@ import express from "express";
 import { initDb } from "./db.js";
 import { decodeVinPipeline } from "./decoder_pipeline.js";
 import { initVehicleDb } from "./price_db.js";
-import { requestedMarket } from './market_routing.js';
+import { requestedMarket, SK_PASSENGER_TYPE } from './market_routing.js';
 import { initSearchLogsDb } from "./search_logs.js";
 import { initVehicleIngestDb, isAuthorizedIngestRequest } from "./vehicle_ingest.js";
 import { normalizeVin, validateVin } from "./vin.js";
@@ -84,7 +84,10 @@ app.use(['/price/estimate', '/estimate', '/api/estimate', '/comps', '/market/sta
 app.get('/market/status', async (req, res) => {
   let importStatus = null;
   if (req.marketCode === 'SK') {
-    try { importStatus = JSON.parse(fs.readFileSync(path.join(path.dirname(VEHICLES_DB_PATH),'sk-import-status.json'),'utf8')); }
+    try {
+      const snapshot = JSON.parse(fs.readFileSync(path.join(path.dirname(VEHICLES_DB_PATH),'sk-import-status.json'),'utf8'));
+      if (snapshot.vehicle_scope === SK_PASSENGER_TYPE) importStatus = snapshot;
+    }
     catch { /* The initial deployment can predate the first full crawl. */ }
   }
   try {

@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { parseSkListing, SK_SOURCES } from './sk_sources.js';
+import { parseSkListing, SK_PASSENGER_SOURCES } from './sk_sources.js';
+import { SK_PASSENGER_TYPE } from './market_routing.js';
 
 const defaultCases = [
   { brand: 'Škoda', model: 'Octavia', year: 2020, fuel: 'diesel' },
   { brand: 'Volkswagen', model: 'Golf', year: 2020, fuel: 'diesel' },
-  { brand: 'Ford', model: 'Transit', year: 2020, fuel: 'diesel' },
-  { brand: 'Honda', model: 'CB500F', year: 2022, fuel: 'benzín' },
+  { brand: 'Volvo', model: 'XC90', year: 2021, fuel: 'diesel' },
 ];
 const maxAgeMs = 48 * 60 * 60 * 1000;
 const clockToleranceMs = 5 * 60 * 1000;
-const sourceIds = SK_SOURCES.map(({ id }) => id);
+const sourceIds = SK_PASSENGER_SOURCES.map(({ id }) => id);
 const positiveNumber = value => Number.isFinite(value) && value > 0;
 
 async function verify() {
@@ -44,7 +44,8 @@ async function verify() {
   const failures = [];
   try {
     const status = await getJson('/market/status?market=SK');
-    assert(status.ok && status.market === 'SK' && status.currency === 'EUR', 'Expected a ready SK database');
+    assert(status.ok && status.market === 'SK' && status.currency === 'EUR' && status.vehicle_scope === SK_PASSENGER_TYPE,
+      'Expected a ready SK database scoped to passenger cars');
     const dateNow = Date.now();
     const publishedAt = Date.parse(status.import_status?.updated_at);
     assert(publishedAt >= dateNow - maxAgeMs && publishedAt <= dateNow + clockToleranceMs,
@@ -84,10 +85,10 @@ async function verify() {
       const comps = await getJson('/comps?' + query);
       assert(Array.isArray(comps) && comps.length >= 3, 'Fewer than three comparable offers returned');
       const identities = comps.map(offer => {
-        assert(offer.market === 'SK' && offer.currency === 'EUR' && positiveNumber(offer.price),
-          'Comparable offer market, currency or price is incorrect');
+        assert(offer.market === 'SK' && offer.currency === 'EUR' && offer.vehicle_type === SK_PASSENGER_TYPE && positiveNumber(offer.price),
+          'Comparable offer market, currency, vehicle type or price is incorrect');
         const listing = parseSkListing(offer.url);
-        assert(listing, 'Comparable offer is not an allowed Slovak listing');
+        assert(listing && sourceIds.includes(listing.source), 'Comparable offer is not from an allowed Slovak passenger-car source');
         return listing;
       });
       assert(new Set(identities.map(({ key }) => key)).size === comps.length, 'Duplicate comparable listing');
