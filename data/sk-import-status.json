@@ -1,118 +1,130 @@
 {
   "market": "SK",
   "currency": "EUR",
-  "updated_at": "2026-12-08T20:48:20.544Z",
+  "updated_at": "2026-12-09T08:58:30.524Z",
   "complete": false,
-  "blocked": true,
+  "blocked": false,
   "sources": [
     {
       "source": "autobazar_eu",
-      "phase": "complete",
+      "phase": "details",
       "index_complete": true,
       "sitemaps_remaining": 0,
-      "discovered": 52614,
+      "discovered": 50959,
       "counts": {
-        "done": 48116,
-        "gone": 623,
-        "rejected": 3875
+        "done": 822,
+        "gone": 16,
+        "pending": 50110,
+        "rejected": 11
       },
       "records": [
         {
           "vehicle_type": "commercial",
-          "count": 3823
+          "count": 3847
         },
         {
           "vehicle_type": "motorcycle",
-          "count": 1233
+          "count": 1235
         },
         {
           "vehicle_type": "passenger",
-          "count": 43994
+          "count": 44453
         }
       ],
+      "fresh_priced_records": 818,
+      "latest_price_observation_at": "2026-12-09T08:58:30.515Z",
       "last_error": null,
       "retry_at": null,
-      "started_at": "2026-10-18T12:42:21.031Z",
-      "completed_at": "2026-10-21T14:14:45.048Z"
+      "started_at": "2026-12-09T08:48:29.449Z",
+      "completed_at": null
     },
     {
       "source": "autovia",
-      "phase": "complete",
+      "phase": "details",
       "index_complete": true,
       "sitemaps_remaining": 0,
-      "discovered": 30838,
+      "discovered": 31708,
       "counts": {
-        "done": 28049,
-        "gone": 1432,
-        "rejected": 1357
+        "done": 550,
+        "error": 1,
+        "gone": 1,
+        "pending": 31135,
+        "rejected": 21
       },
       "records": [
         {
           "vehicle_type": "commercial",
-          "count": 2358
+          "count": 2397
         },
         {
           "vehicle_type": "motorcycle",
-          "count": 902
+          "count": 905
         },
         {
           "vehicle_type": "passenger",
-          "count": 25398
+          "count": 25749
         }
       ],
+      "fresh_priced_records": 548,
+      "latest_price_observation_at": "2026-12-09T08:58:29.777Z",
       "last_error": null,
       "retry_at": null,
-      "started_at": "2026-10-18T12:42:21.033Z",
-      "completed_at": "2026-10-21T14:00:15.330Z"
+      "started_at": "2026-12-09T08:48:29.450Z",
+      "completed_at": null
     },
     {
       "source": "bazos_moto_sk",
-      "phase": "blocked",
+      "phase": "details",
       "index_complete": true,
       "sitemaps_remaining": 0,
-      "discovered": 21823,
+      "discovered": 22295,
       "counts": {
+        "done": 15,
         "error": 100,
         "gone": 154,
-        "pending": 16706,
-        "rejected": 4863
+        "pending": 17153,
+        "rejected": 4873
       },
       "records": [
         {
           "vehicle_type": "motorcycle",
-          "count": 17055
+          "count": 17070
         }
       ],
-      "last_error": "bazos_moto_sk: HTTP 429",
-      "retry_at": "2026-12-09T08:48:07.901Z",
+      "fresh_priced_records": 8,
+      "latest_price_observation_at": "2026-12-09T08:58:06.485Z",
+      "last_error": null,
+      "retry_at": null,
       "started_at": "2026-10-18T12:42:21.036Z",
       "completed_at": null
     },
     {
       "source": "bazos_sk",
-      "phase": "blocked",
+      "phase": "details",
       "index_complete": true,
       "sitemaps_remaining": 0,
-      "discovered": 107539,
+      "discovered": 108918,
       "counts": {
-        "done": 14332,
+        "done": 14335,
         "error": 86,
         "gone": 70,
-        "pending": 84387,
+        "pending": 85763,
         "rejected": 8664
       },
       "records": [
         {
           "vehicle_type": "commercial",
-          "count": 8178
+          "count": 8181
         },
         {
           "vehicle_type": "passenger",
           "count": 80621
         }
       ],
-      "last_error": "bazos_sk: HTTP 429",
-      "retry_at": "2026-12-09T08:48:12.897Z",
+      "fresh_priced_records": 18,
+      "latest_price_observation_at": "2026-12-09T08:53:33.963Z",
+      "last_error": null,
+      "retry_at": null,
       "started_at": "2026-10-18T12:42:15.669Z",
       "completed_at": null
     }
