@@ -1,6 +1,8 @@
 import { decodeHtmlEntities, createBazosTaxonomy, parseBazosDetail } from './bazos_scraper.js';
 import fs from 'node:fs';
 import { normalizePowertrain } from './vehicle_variant.js';
+import { extractSkBazosYear } from './sk_bazos_year.js';
+import { isSkMonthlyPrice } from './sk_listing_price.js';
 
 // Shared make/model names contain no price observations or market database.
 const genericTaxonomy = JSON.parse(fs.readFileSync(new URL('./vehicle_taxonomy.json', import.meta.url), 'utf8'));
@@ -165,6 +167,7 @@ export function parseSkDetail(html, url, taxonomyRows = emptyRows, now = new Dat
     row.vehicle_type = vehicleType;
     row.category = slug;
     row.description = text(/<div\s+class=["']?popisdetail["']?[^>]*>([\s\S]*?)<\/div>/i.exec(html)?.[1] ?? '');
+    row.year = extractSkBazosYear({ title: originalTitle, description: row.description, model: row.model, now });
     // Bazos publishes free-form equipment only; retain the exact advert wording.
     row.equipment = row.description;
     row.equipment_json = '[]';
@@ -201,6 +204,7 @@ export function parseSkDetail(html, url, taxonomyRows = emptyRows, now = new Dat
       additional_information: text(a.additionalInformationValue ?? ''),
     };
   }
+  if (isSkMonthlyPrice(row.price, row.description)) row.price = null;
   return { ...row, source_url: identity.url, source_db: identity.source,
     source_id: identity.id, market: 'SK', currency: 'EUR',
     brand_norm: foldSk(row.brand), model_norm: foldSk(row.model), fuel_norm: normalizePowertrain(row) || foldSk(row.fuel),

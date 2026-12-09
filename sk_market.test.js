@@ -85,6 +85,36 @@ test('SK estimates use EUR, exclude stale/CZ rows and deduplicate shared vehicle
   const cz = initVehicleDb(filename); readers.push(cz);
   assert.equal(cz.findComps(input,100).every(r=>r.url.includes('sauto.cz')),true);
 });
+test('SK estimates and comparables exclude damaged vehicles and legacy Bazos publication years', t => {
+  const {db,filename,readers} = fixture(t);
+  const normal = [10000,15000,20000].map((p,i)=>parseSkDetail(page('A'+i,p),url('A'+i)));
+  const bazos = (id,category,description,price) => ({...normal[0],source_db:'bazos_sk',source_id:id,
+    source_url:`https://auto.bazos.sk/inzerat/${id}/octavia.php`,title:'Skoda Octavia',category,description,price});
+  saveSkRows(db,[...normal,bazos('11','skoda','R. v. 2020. V zachovalom stave.','16000'),
+    bazos('12','havarovana','R. v. 2020. Predám havarované vozidlo.','1000'),
+    bazos('13','havarovanauzitkova','R. v. 2020. Predám havarované vozidlo.','1200'),
+    bazos('14','skoda','8.12.2020 - Inzerát bez doloženého roku vozidla.','4000'),
+    {...parseSkDetail(page('Accident',800),url('Accident')),condition:'Havarované'}]);
+  const sk = initVehicleDb(filename,{market:'SK'}); readers.push(sk);
+  const input = {brand:'Skoda',model:'Octavia',year:2020};
+  const estimate = sk.estimatePrice(input);
+  assert.equal(estimate.count,4);
+  assert.equal(estimate.source_counts.bazos_sk,1);
+  assert.deepEqual(sk.findComps(input,12).filter(row => row.url.includes('bazos.sk')).map(row => row.price),[16000]);
+});
+test('SK matching excludes an explicitly monthly price while keeping full prices with financing text', t => {
+  const {db,filename,readers} = fixture(t);
+  const description='Pokračovanie v leasingu mesačnou splátkou v sume 196 EUR. Odkup je možný za 12 500 EUR.';
+  const details=(id,price)=>page(id,price).replace('"finalPrice":'+price,
+    '"finalPrice":'+price+',"description":'+JSON.stringify(description));
+  const installment=parseSkDetail(details('Monthly',196),url('Monthly'));
+  assert.equal(installment.price,null);
+  const fullPrice=parseSkDetail(details('Full',12500),url('Full'));
+  assert.equal(fullPrice.price,'12500');
+  saveSkRows(db,[fullPrice,{...installment,price:'196',listing_status:'priced'}]);
+  const sk=initVehicleDb(filename,{market:'SK'}); readers.push(sk);
+  assert.deepEqual(sk.findComps({brand:'Skoda',model:'Octavia',year:2020}).map(row=>row.price),[12500]);
+});
 test('incomplete discovery and network failures do not remove saved listings', async t => {
   const {db} = fixture(t);
   saveSkRows(db,[parseSkDetail(page('Aa'),url('Aa'))]);

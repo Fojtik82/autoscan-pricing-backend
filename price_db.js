@@ -1,6 +1,8 @@
 import path from "node:path";
 import { normalizePowertrain, matchesEdition, matchesEngine } from "./vehicle_variant.js";
 import { countMarketSources, marketSourceId } from "./source_identity.js";
+import { extractSkBazosYear } from "./sk_bazos_year.js";
+import { isSkMonthlyPrice } from "./sk_listing_price.js";
 import Database from "better-sqlite3";
 
 const TABLE_CANDIDATES = [
@@ -11,6 +13,7 @@ const TABLE_CANDIDATES = [
   "vehicle",
   "vehicles",
 ];
+const isSkBazos = row => row.source_db === 'bazos_sk' || row.source_db === 'bazos_moto_sk';
 
 function fold(value) {
   return String(value || "")
@@ -325,12 +328,21 @@ export function initVehicleDb(dbPath, { market = 'CZ' } = {}) {
         OR source_url LIKE 'https://www.autovia.sk/detail/%'
         OR source_url LIKE 'https://www.autovia.sk/detail-nove-auto/%')
       AND missing_checks=0 AND last_seen_at=last_checked_at
-      AND julianday(last_checked_at) BETWEEN julianday('now','-48 hours') AND julianday('now','+5 minutes')`;
+      AND julianday(last_checked_at) BETWEEN julianday('now','-48 hours') AND julianday('now','+5 minutes')`
+      + (columns.has('category') ? ` AND (source_db NOT IN ('bazos_sk','bazos_moto_sk')
+        OR lower(trim(COALESCE(category,''))) NOT IN ('havarovana','havarovanauzitkova'))` : '')
+      + (columns.has('condition') ? " AND lower(trim(COALESCE(condition,''))) NOT IN ('havarované','havarovane')" : '');
     return where + (columns.has('market') ? " AND COALESCE(market,'CZ')='CZ'" : '')
       + (columns.has('currency') ? " AND COALESCE(currency,'CZK')='CZK'" : '')
       + " AND lower(COALESCE(source_url,'')) NOT LIKE '%bazos.sk/%'"
       + " AND lower(COALESCE(source_url,'')) NOT LIKE '%autobazar.eu/%'"
       + " AND lower(COALESCE(source_url,'')) NOT LIKE '%autovia.sk/%'";
+  }
+  function isComparableRow(row) {
+    if (market !== 'SK') return true;
+    // Older SK Bazoš snapshots may contain an inferred publication year.
+    const reliableYear = !isSkBazos(row) || extractSkBazosYear(row) === String(row.year);
+    return reliableYear && !isSkMonthlyPrice(row.price, row.description);
   }
   function uniqueVehicles(rows) {
     if (market !== 'SK') return rows;
@@ -372,6 +384,7 @@ export function initVehicleDb(dbPath, { market = 'CZ' } = {}) {
         .all({ ...params, limit });
 
       const mapped = rows
+        .filter(isComparableRow)
         .map(row => rowToVehicle(row, currency))
         .filter((row) => row.price_czk && row.year);
 
@@ -472,7 +485,8 @@ export function initVehicleDb(dbPath, { market = 'CZ' } = {}) {
           PARTITION BY CAST(year AS INTEGER) ORDER BY source_url
         ) AS year_rank FROM ${JSON.stringify(table)} WHERE ${marketWhere(where)}
       ) WHERE year_rank <= 290 ORDER BY year_rank, CAST(year AS INTEGER)`)
-        .all(params).map(row => rowToVehicle(row, currency)).filter(row => row.price_czk && row.year);
+        .all(params).filter(isComparableRow).map(row => rowToVehicle(row, currency))
+        .filter(row => row.price_czk && row.year);
     } else {
       ({ vehicles } = fetchCandidates(input));
     }
