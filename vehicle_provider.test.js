@@ -103,3 +103,71 @@ test('HTTP integration rejects malformed VIN and returns generic provider failur
  assert.deepEqual(await unavailable.json(),{error:'vehicle_provider_not_configured'});
  assert.equal(unavailable.headers.get('cache-control'),'no-store');
 });
+
+test('STK returns the CarOffice history for one VIN without dealer data, protocol IDs or keys', async t => {
+  const key = 'fixture-not-a-production-secret-0123456789';
+  let upstreamCalls = 0;
+  const provider = setup(t, {
+    env: { CARPRICE_STK_SHARED_KEY: key },
+    fetchImpl: async (url, options) => {
+      upstreamCalls++;
+      const request = new URL(url);
+      assert.equal(request.origin, 'https://caroffice-dealer.cz');
+      assert.equal(request.pathname, '/api/carprice/stk/history');
+      assert.deepEqual([...request.searchParams], [['vin', vin]]);
+      assert.equal(options.headers.Authorization, `Bearer ${key}`);
+      assert.equal(options.redirect, 'error');
+      return Response.json({
+        vin, owner: 'Private dealer record',
+        coverage: { from: '2008-07-01', to: '2026-10-31', complete: false },
+        entries: [
+          { date: '2024-04-04', type: 'Pravidelná', odometer: 120000, protocol: 'hidden',
+            inspectionKind: 'technical', resultCode: '1', nextInspectionDate: '2026-04-04',
+            defects: [{ code: '2.4.1', severity: 'A', note: 'hidden' }],
+            staffName: 'hidden' },
+          { date: '2022-04-04', type: 'Pravidelná', odometer: 105000, protocol: 'hidden' },
+        ],
+      });
+    },
+  });
+  const app = express();
+  app.use(express.json());
+  registerVehicleProvider(app, provider);
+  const server = await new Promise(resolve => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}/vehicle-data/stk`;
+  const post = rawVin => fetch(base, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vin: rawVin }),
+  });
+  assert.equal((await fetch(`${base}/${vin}`)).status, 400);
+  assert.equal((await post([vin])).status, 400);
+  const response = await post(vin.toLowerCase());
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await response.json(), {
+    coverage: { from: '2008-07-01', to: '2026-10-31', complete: false },
+    entries: [
+      { date: '2022-04-04', type: 'Pravidelná', odometer: 105000 },
+      { date: '2024-04-04', type: 'Pravidelná', odometer: 120000, inspectionKind: 'technical',
+        resultCode: '1', nextInspectionDate: '2026-04-04', defects: [{ code: '2.4.1', severity: 'A' }] },
+    ],
+  });
+  assert.equal((await post(vin)).status, 200);
+  assert.equal(upstreamCalls, 1);
+});
+
+test('STK distinguishes unavailable or mismatched data from an empty index result', async t => {
+  const env = { CARPRICE_STK_SHARED_KEY: 'fixture-not-a-production-secret-0123456789' };
+  const coverage = { from: '2008-07-01', to: '2026-10-31', complete: true };
+  const noKey = setup(t, { env: {}, fetchImpl: () => assert.fail('must not fetch') });
+  await assert.rejects(noKey.lookup('stk', vin), { status: 503, code: 'stk_history_unavailable' });
+  const denied = setup(t, { env, fetchImpl: async () => Response.json({ Message: 'Private upstream response' }, { status: 401 }) });
+  await assert.rejects(denied.lookup('stk', vin), { status: 503, code: 'stk_history_unavailable' });
+  let upstreamVin = 'TMBJG7NE0J0000002';
+  const provider = setup(t, { env, fetchImpl: async () => Response.json({ vin: upstreamVin, coverage, entries: [] }) });
+  await assert.rejects(provider.lookup('stk', vin), { status: 502 });
+  upstreamVin = vin;
+  assert.deepEqual(await provider.lookup('stk', vin), { coverage, entries: [] });
+});

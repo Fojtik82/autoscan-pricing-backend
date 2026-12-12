@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import Database from 'better-sqlite3';
 import dotenv from 'dotenv';
+import { CAROFFICE_STK_HISTORY_URL, sanitizeStkHistory } from './stk_history.js';
 
 const VIN = /^[A-HJ-NPR-Z0-9]{17}$/;
 const DOV_FIELDS = ['DatumPrvniRegistrace', 'DatumPrvniRegistraceVCr', 'TovarniZnacka',
@@ -29,11 +30,15 @@ export function createVehicleProvider({ databasePath = ':memory:', env = process
     CREATE TABLE IF NOT EXISTS provider_usage (
     provider TEXT, day TEXT, count INTEGER NOT NULL, PRIMARY KEY(provider, day));`);
   const pending = new Map();
+  const pendingStk = new Map();
   const minute = new Map();
-  const secrets = [env.DATAOVOZIDLECH_API_KEY, env.VINDECODER_API_KEY, env.VINDECODER_API_SECRET].filter(Boolean);
+  const stkKey = env.CARPRICE_STK_SHARED_KEY;
+  const stkConfigured = typeof stkKey === 'string' && /^[!-~]{32,512}$/.test(stkKey);
+  const secrets = [env.DATAOVOZIDLECH_API_KEY, env.VINDECODER_API_KEY, env.VINDECODER_API_SECRET,
+    stkConfigured ? stkKey : null].filter(Boolean);
   const reserve = db.transaction((provider) => {
     const day = new Date(now()).toISOString().slice(0, 10);
-    const limit = provider === 'dov' ? 1000 : 100;
+    const limit = provider === 'vindecoder' ? 100 : 1000;
     const used = db.prepare('SELECT count FROM provider_usage WHERE provider=? AND day=?').get(provider, day)?.count ?? 0;
     if (used >= limit) throw new ProviderError(429, 'vehicle_provider_daily_limit');
     db.prepare('INSERT INTO provider_usage VALUES (?, ?, 1) ON CONFLICT(provider,day) DO UPDATE SET count=count+1').run(provider, day);
@@ -50,6 +55,11 @@ export function createVehicleProvider({ databasePath = ':memory:', env = process
       if (!env.DATAOVOZIDLECH_API_KEY) throw new ProviderError(503, 'vehicle_provider_not_configured');
       url = `https://api.dataovozidlech.cz/api/vehicletechnicaldata/v2?vin=${vin}`;
       headers.API_KEY = env.DATAOVOZIDLECH_API_KEY;
+    } else if (provider === 'stk') {
+      const lookupUrl = new URL(CAROFFICE_STK_HISTORY_URL);
+      lookupUrl.searchParams.set('vin', vin);
+      url = lookupUrl.href;
+      headers.Authorization = `Bearer ${stkKey}`;
     } else {
       if (!env.VINDECODER_API_KEY || !env.VINDECODER_API_SECRET) throw new ProviderError(503, 'vehicle_provider_not_configured');
       const sum = createHash('sha1').update(`${vin}|decode|${env.VINDECODER_API_KEY}|${env.VINDECODER_API_SECRET}`).digest('hex').slice(0, 10);
@@ -64,6 +74,7 @@ export function createVehicleProvider({ databasePath = ':memory:', env = process
     minute.set(provider, usage);
     try {
       const response = await fetchImpl(url, { headers, redirect: 'error', signal: AbortSignal.timeout(12000) });
+      if (provider === 'stk' && !response.ok) throw new ProviderError(503, 'stk_history_unavailable');
       if (response.status === 404) return provider === 'dov' ? { Status: 0 } : { decode: [] };
       if (!response.ok) throw new ProviderError(502, 'vehicle_provider_unavailable');
       const chunks = []; let size = 0;
@@ -73,6 +84,11 @@ export function createVehicleProvider({ databasePath = ':memory:', env = process
         chunks.push(chunk);
       }
       const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (provider === 'stk') {
+        const history = sanitizeStkHistory(data, vin, safe);
+        if (!history) throw new ProviderError(502, 'vehicle_provider_invalid_response');
+        return history;
+      }
       if (provider === 'dov') {
         if (Number(data.Status) !== 1 || !data.Data || typeof data.Data !== 'object') return { Status: 0 };
         return { Status: 1, Data: Object.fromEntries(DOV_FIELDS.filter(k => k in data.Data).map(k => [k, safe(data.Data[k])])) };
@@ -92,35 +108,51 @@ export function createVehicleProvider({ databasePath = ':memory:', env = process
     }
   }
   async function lookup(provider, rawVin) {
+    if (provider === 'stk' && typeof rawVin !== 'string') throw new ProviderError(400, 'invalid_vehicle_request');
     const vin = String(rawVin ?? '').trim().toUpperCase();
-    if (!['dov', 'vindecoder'].includes(provider) || !VIN.test(vin)) throw new ProviderError(400, 'invalid_vehicle_request');
+    if (!['dov', 'vindecoder', 'stk'].includes(provider) || !VIN.test(vin)) throw new ProviderError(400, 'invalid_vehicle_request');
+    const isStk = provider === 'stk';
+    if (isStk && !stkConfigured) throw new ProviderError(503, 'stk_history_unavailable');
     // Older payloads lack owner counts (DOV) or the vehicle type (Vincario).
-    const cacheProvider = provider === 'dov' ? 'dov-owner-count-v1' : 'vindecoder-product-type-v1';
-    const cached = db.prepare('SELECT payload FROM provider_cache WHERE provider=? AND vin=? AND expires>?').get(cacheProvider, vin, now());
+    const cacheProvider = isStk ? 'stk-v1' : provider === 'dov' ? 'dov-owner-count-v1' : 'vindecoder-product-type-v1';
+    const cacheVin = isStk ? createHash('sha256').update(vin).digest('hex') : vin;
+    const cached = db.prepare('SELECT payload FROM provider_cache WHERE provider=? AND vin=? AND expires>?').get(cacheProvider, cacheVin, now());
     if (cached) return JSON.parse(cached.payload);
-    const key = `${provider}:${vin}`;
-    if (pending.has(key)) return pending.get(key);
-    if (pending.size >= 4) throw new ProviderError(429, 'vehicle_provider_busy');
+    const key = `${provider}:${cacheVin}`;
+    const requests = isStk ? pendingStk : pending;
+    if (requests.has(key)) return requests.get(key);
+    if (requests.size >= (isStk ? 2 : 4)) throw new ProviderError(429, 'vehicle_provider_busy');
     const promise = request(provider, vin).then(payload => {
       db.prepare('DELETE FROM provider_cache WHERE expires<=?').run(now());
-      const ttl = payload.Status === 0 || payload.decode?.length === 0 ? 3600000 : 7 * 86400000;
-      db.prepare('INSERT OR REPLACE INTO provider_cache VALUES (?, ?, ?, ?)').run(cacheProvider, vin, JSON.stringify(payload), now() + ttl);
+      const empty = payload.Status === 0 || payload.decode?.length === 0;
+      const ttl = isStk ? 15 * 60000 : empty ? 3600000 : 7 * 86400000;
+      db.prepare('INSERT OR REPLACE INTO provider_cache VALUES (?, ?, ?, ?)').run(cacheProvider, cacheVin, JSON.stringify(payload), now() + ttl);
       return payload;
-    }).finally(() => pending.delete(key));
-    pending.set(key, promise);
+    }).finally(() => requests.delete(key));
+    requests.set(key, promise);
     return promise;
   }
   return { lookup, close: () => db.close() };
 }
 
 export function registerVehicleProvider(app, provider) {
-  app.get('/vehicle-data/:provider/:vin', async (req, res) => {
+  async function sendLookup(res, providerName, vin) {
     res.setHeader('Cache-Control', 'no-store');
-    try { return res.json(await provider.lookup(req.params.provider, req.params.vin)); }
+    try { return res.json(await provider.lookup(providerName, vin)); }
     catch (error) {
       const status = error instanceof ProviderError ? error.status : 503;
       if (status === 429) res.setHeader('Retry-After', '60');
       return res.status(status).json({ error: error instanceof ProviderError ? error.code : 'vehicle_provider_unavailable' });
     }
+  }
+
+  app.get('/vehicle-data/:provider/:vin', (req, res) => {
+    const name = req.params.provider === 'stk' ? '' : req.params.provider;
+    return sendLookup(res, name, req.params.vin);
+  });
+  // Keep the new public VIN request out of the CarPrice URL and access logs.
+  app.post('/vehicle-data/stk', (req, res) => {
+    const body = req.body ?? {};
+    return sendLookup(res, 'stk', Object.keys(body).length === 1 ? body.vin : undefined);
   });
 }
