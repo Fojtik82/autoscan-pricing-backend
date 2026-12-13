@@ -2,57 +2,61 @@
   "market": "SK",
   "currency": "EUR",
   "vehicle_scope": "passenger",
-  "updated_at": "2026-12-12T02:41:47.144Z",
+  "updated_at": "2026-12-13T03:52:33.904Z",
   "complete": false,
   "blocked": true,
   "sources": [
     {
       "source": "autobazar_eu",
-      "phase": "complete",
+      "phase": "details",
       "index_complete": true,
       "sitemaps_remaining": 0,
-      "discovered": 44481,
+      "discovered": 43145,
       "counts": {
-        "done": 41420,
-        "gone": 816,
-        "rejected": 2245
+        "done": 19512,
+        "error": 1,
+        "gone": 10,
+        "pending": 23333,
+        "rejected": 289
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 60650
+          "count": 62575
         }
       ],
-      "fresh_priced_records": 23059,
-      "latest_price_observation_at": "2026-12-12T02:41:45.245Z",
+      "fresh_priced_records": 28577,
+      "latest_price_observation_at": "2026-12-13T03:52:33.899Z",
       "last_error": null,
       "retry_at": null,
-      "started_at": "2026-12-09T10:14:43.180Z",
-      "completed_at": "2026-12-12T02:41:47.142Z"
+      "started_at": "2026-12-13T00:22:32.311Z",
+      "completed_at": null
     },
     {
       "source": "autovia",
-      "phase": "complete",
+      "phase": "details",
       "index_complete": true,
       "sitemaps_remaining": 0,
-      "discovered": 26619,
+      "discovered": 26400,
       "counts": {
-        "done": 25634,
-        "gone": 827,
-        "rejected": 158
+        "done": 12647,
+        "error": 15,
+        "gone": 7,
+        "pending": 13630,
+        "rejected": 101
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 39581
+          "count": 40926
         }
       ],
-      "fresh_priced_records": 12813,
-      "latest_price_observation_at": "2026-12-12T01:44:54.409Z",
+      "fresh_priced_records": 16734,
+      "latest_price_observation_at": "2026-12-13T03:52:33.705Z",
       "last_error": null,
       "retry_at": null,
-      "started_at": "2026-12-09T10:14:43.181Z",
-      "completed_at": "2026-12-12T01:44:55.563Z"
+      "started_at": "2026-12-13T00:22:36.697Z",
+      "completed_at": null
     },
     {
       "source": "bazos_sk",
