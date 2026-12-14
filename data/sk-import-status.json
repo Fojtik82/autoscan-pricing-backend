@@ -2,58 +2,58 @@
   "market": "SK",
   "currency": "EUR",
   "vehicle_scope": "passenger",
-  "updated_at": "2026-12-13T03:52:33.904Z",
+  "updated_at": "2026-12-14T00:56:08.389Z",
   "complete": false,
   "blocked": true,
   "sources": [
     {
       "source": "autobazar_eu",
-      "phase": "details",
+      "phase": "blocked",
       "index_complete": true,
       "sitemaps_remaining": 0,
       "discovered": 43145,
       "counts": {
-        "done": 19512,
-        "error": 1,
-        "gone": 10,
-        "pending": 23333,
-        "rejected": 289
+        "done": 22406,
+        "error": 7,
+        "gone": 280,
+        "pending": 20124,
+        "rejected": 328
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 62575
+          "count": 62315
         }
       ],
-      "fresh_priced_records": 28577,
-      "latest_price_observation_at": "2026-12-13T03:52:33.899Z",
-      "last_error": null,
+      "fresh_priced_records": 23965,
+      "latest_price_observation_at": "2026-12-14T00:30:48.064Z",
+      "last_error": "fetch failed",
       "retry_at": null,
       "started_at": "2026-12-13T00:22:32.311Z",
       "completed_at": null
     },
     {
       "source": "autovia",
-      "phase": "details",
+      "phase": "blocked",
       "index_complete": true,
       "sitemaps_remaining": 0,
       "discovered": 26400,
       "counts": {
-        "done": 12647,
-        "error": 15,
-        "gone": 7,
-        "pending": 13630,
-        "rejected": 101
+        "done": 14918,
+        "error": 23,
+        "gone": 33,
+        "pending": 11307,
+        "rejected": 119
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 40926
+          "count": 40909
         }
       ],
-      "fresh_priced_records": 16734,
-      "latest_price_observation_at": "2026-12-13T03:52:33.705Z",
-      "last_error": null,
+      "fresh_priced_records": 14903,
+      "latest_price_observation_at": "2026-12-14T00:28:36.423Z",
+      "last_error": "autovia: HTTP 503",
       "retry_at": null,
       "started_at": "2026-12-13T00:22:36.697Z",
       "completed_at": null
@@ -62,10 +62,10 @@
       "source": "bazos_sk",
       "phase": "blocked",
       "index_complete": false,
-      "sitemaps_remaining": 4639,
-      "discovered": 8521,
+      "sitemaps_remaining": 4206,
+      "discovered": 17114,
       "counts": {
-        "pending": 8521
+        "pending": 17114
       },
       "records": [
         {
@@ -73,8 +73,8 @@
           "count": 80621
         }
       ],
-      "fresh_priced_records": 0,
-      "latest_price_observation_at": null,
+      "fresh_priced_records": 89,
+      "latest_price_observation_at": "2026-12-14T00:56:00.375Z",
       "last_error": "Sitemap HTTP 404",
       "retry_at": null,
       "started_at": "2026-12-09T10:14:43.179Z",
