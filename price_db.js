@@ -1,6 +1,9 @@
 import path from "node:path";
 import { normalizePowertrain, matchesEdition, matchesEngine } from "./vehicle_variant.js";
 import { countMarketSources, marketSourceId } from "./source_identity.js";
+import { estimateSpec, generationYears, isGL450Request, matchesGL450, matchesEstimateEngine } from './estimate_matching.js';
+import { installRareOffers } from './rare_offer_sources.js';
+import { uniqueOffers, smallSample, carEvidencePolicy } from './car_evidence.js';
 import { ANNOTATED_SPECS_POLICY, assessSpec, unknownSpecs, summarizePartialSpecs } from "./comparison_policy.js";
 import { parseMileage, mileageBandwidth, mileageWeight, weightedPercentile,
   effectiveComparables, MIN_EFFECTIVE_COMPARABLES, MILEAGE_PRICE_METHOD,
@@ -275,13 +278,20 @@ function buildWhere(request, attempt, supportsActiveFlag = false, supportsFreshn
     where.push("COALESCE(CAST(is_active AS INTEGER), 1) <> 0");
   }
 
-  if (request.brandNorm) {
+  const gl450 = request.forEstimate && request.fuelNorm === 'benzin'
+    && isGL450Request(request.brand, request.model);
+  if (gl450) {
+    const aliases = "('mercedes', 'mercedes benz', 'mercedes-benz', 'mercedesbenz')";
+    where.push(`(brand_norm IN ${aliases} OR lower(brand) IN ${aliases})`);
+  } else if (request.brandNorm) {
     where.push("(brand_norm = @brandNorm OR lower(brand) = @brandNorm)");
     params.brandNorm = request.brandNorm;
   }
 
   const scenicVariant = request.brandNorm === "renault" && renaultScenicAlias(request.model);
-  if (scenicVariant) {
+  if (gl450) {
+    where.push("carprice_gl450(COALESCE(NULLIF(TRIM(model), ''), model_norm), motor, title) = 1");
+  } else if (scenicVariant) {
     where.push("carprice_scenic_model(COALESCE(NULLIF(TRIM(model_norm), ''), model), title) = @scenicVariant");
     params.scenicVariant = scenicVariant;
   } else if (hondaCbr500RModel(request.brand, request.model)) {
@@ -310,6 +320,10 @@ function buildWhere(request, attempt, supportsActiveFlag = false, supportsFreshn
     where.push("CAST(year AS INTEGER) BETWEEN @yearFrom AND @yearTo");
     params.yearFrom = request.year - attempt.yearWindow;
     params.yearTo = request.year + attempt.yearWindow;
+    if (request.generation) {
+      params.yearFrom = Math.max(params.yearFrom, request.generation[0]);
+      params.yearTo = Math.min(params.yearTo, request.generation[1]);
+    }
   }
 
   if (request.fuelSpecified && (!request.fuelNorm || request.fuelNorm === 'hybrid')) {
@@ -318,14 +332,20 @@ function buildWhere(request, attempt, supportsActiveFlag = false, supportsFreshn
     where.push("carprice_powertrain(COALESCE(NULLIF(fuel,''),fuel_norm),motor,model,title) = @powertrain");
     params.powertrain = request.fuelNorm;
   }
-  if (request.motor) {
-    where.push("carprice_engine(@motor, COALESCE(motor,'') || ' ' || COALESCE(title,'')) = 1");
+  // Some lookups supply the GL designation in the engine field. The model
+  // predicate above already verifies it, including ads written as GL450.
+  if (request.motor && !(gl450 && /^450(?: ?4 ?matic)?$/.test(fold(request.motor)))) {
+    const engineFn = request.forEstimate ? 'carprice_estimate_engine' : 'carprice_engine';
+    where.push(`${engineFn}(@motor, COALESCE(motor,'') || ' ' || COALESCE(title,'')) = 1`);
     params.motor = request.motor;
   }
 
   if (request.transmissionNorm) {
     if (request.comparisonPolicy) {
       where.push("carprice_partial_spec('transmission', @transmission, transmission, transmission_norm, title) = 1");
+      params.transmission = request.transmissionNorm;
+    } else if (request.forEstimate) {
+      where.push("carprice_estimate_spec('transmission', @transmission, transmission, transmission_norm, title) = 1");
       params.transmission = request.transmissionNorm;
     } else {
       where.push("(transmission_norm LIKE @transmissionLike OR lower(transmission) LIKE @transmissionLike)");
@@ -336,6 +356,9 @@ function buildWhere(request, attempt, supportsActiveFlag = false, supportsFreshn
   if (request.driveNorm) {
     if (request.comparisonPolicy) {
       where.push("carprice_partial_spec('drive', @drive, drive, drive_norm, title) = 1");
+      params.drive = request.driveNorm;
+    } else if (request.forEstimate) {
+      where.push("carprice_estimate_spec('drive', @drive, drive, drive_norm, title) = 1");
       params.drive = request.driveNorm;
     } else {
       where.push("(drive_norm LIKE @driveLike OR lower(drive) LIKE @driveLike)");
@@ -378,9 +401,16 @@ export function ensurePriceLookupIndexes(db) {
     CREATE INDEX IF NOT EXISTS carprice_raw_brand_year ON ${name}(lower(brand), CAST(year AS INTEGER));`);
 }
 
-export function initVehicleDb(dbPath) {
+export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RARE_OFFERS_FILE } = {}) {
   const resolvedPath = path.resolve(dbPath);
   const db = new Database(resolvedPath, { readonly: true, fileMustExist: true });
+  const rareOffers = installRareOffers(db, rareOffersFile);
+  db.function('carprice_gl450', { deterministic: true }, (model, motor, title) =>
+    Number(matchesGL450(model, motor, title)));
+  db.function('carprice_estimate_engine', { deterministic: true }, (requested, text) =>
+    Number(matchesEstimateEngine(requested, text)));
+  db.function('carprice_estimate_spec', { deterministic: true }, (kind, requested, raw, normalized, title) =>
+    Number(estimateSpec(kind, requested, raw, normalized, title)));
   db.function('carprice_scenic_model', { deterministic: true }, renaultScenicListing);
   db.function('carprice_powertrain', { deterministic: true }, (fuel, motor, model, title) =>
     normalizePowertrain({ fuel, motor, model, title }));
@@ -510,10 +540,12 @@ export function initVehicleDb(dbPath) {
   }
 
   function fetchCandidates(input, limit = 5000, forEstimate = false,
-    mileageDistanceMultiplier = 3, includeInactive = false) {
+    mileageDistanceMultiplier = 3, includeInactive = false, policy = null) {
     const request = normalizeRequest(input);
+    request.forEstimate = forEstimate;
+    request.generation = policy?.generation;
     const attempts = request.exactYear && request.year ? [
-      { yearWindow: 0, useFuel: true, useKw: true, useTransmission: true, useDrive: true, useDetail: true },
+      { yearWindow: policy?.window ?? 0, useFuel: true, useKw: true, useTransmission: true, useDrive: true, useDetail: true },
     ] : [
       { yearWindow: 1, useFuel: true, useKw: true, useTransmission: true, useDrive: true, useDetail: true },
       { yearWindow: 2, useFuel: true, useKw: true, useTransmission: true, useDrive: true, useDetail: true },
@@ -525,8 +557,13 @@ export function initVehicleDb(dbPath) {
     if (request.invalidMileage) return { request, vehicles: [], usedAttempt, table };
 
     for (const attempt of attempts) {
+      // For rare cars, one small cohort covers exact year, neighbouring
+      // years, active/history passes and the wider mileage retry. This cache
+      // belongs to a single estimate with a fixed engine and powertrain.
+      const cohort = policy?.cohort;
       const { where, params } = buildWhere(
-        request, attempt, supportsActiveFlag, supportsFreshness, includeInactive,
+        request, cohort ? { ...attempt, yearWindow: 2 } : attempt,
+        supportsActiveFlag, supportsFreshness, cohort ? true : includeInactive,
       );
       // Filter before LIMIT and before deciding whether to widen the year
       // window. Unknown mileage cannot crowd out usable price evidence.
@@ -537,29 +574,54 @@ export function initVehicleDb(dbPath) {
         mileageOrder = `ORDER BY CASE WHEN carprice_mileage(mileage) > 0 THEN 0 ELSE 1 END,
           ABS(carprice_mileage(mileage) - @targetMileage), source_url`;
         if (forEstimate) {
-          params.maxMileageDistance = mileageBandwidth(request.mileageKm) * mileageDistanceMultiplier;
+          params.maxMileageDistance = mileageBandwidth(request.mileageKm) *
+            (cohort ? 6 : mileageDistanceMultiplier);
           mileageWhere = `AND carprice_mileage(mileage) > 0
             AND ABS(carprice_mileage(mileage) - @targetMileage) <= @maxMileageDistance`;
         }
       }
-      const rows = db
-        .prepare(
-          `
-          SELECT
-            brand, model, year, mileage, fuel, motor, price, transmission, drive,
+      const readRows = (source, extraWhere = '') => {
+        if (cohort?.has(source)) return cohort.get(source);
+        const rows = db.prepare(`
+          SELECT brand, model, year, mileage, fuel, motor, price, transmission, drive,
             source_url, source_db, title, trim_norm AS trim, kw, transmission_norm, drive_norm
-          FROM ${JSON.stringify(table)}
+            ${policy && columns.has('vin') ? ', vin AS _vin' : ''}
+            ${policy && supportsActiveFlag ? ', is_active AS _active' : ''}
+          FROM ${source}
           WHERE ${where}
+          ${extraWhere}
           ${mileageWhere}
           ${mileageOrder}
           LIMIT @limit
-          `,
-        )
-        .all({ ...params, limit });
+          `).all({ ...params, limit });
+        cohort?.set(source, rows);
+        return rows;
+      };
+      const primary = readRows(JSON.stringify(table));
+      if (cohort && primary.length === limit) {
+        // Avoid losing same-year cars to SQL LIMIT on a broad sample.
+        return fetchCandidates(input, limit, forEstimate, mileageDistanceMultiplier,
+          includeInactive, { ...policy, cohort: null });
+      }
+      const rows = policy?.supplement ? primary.concat(readRows('temp.carprice_rare_offers',
+        "AND julianday(last_checked_at) BETWEEN julianday('now','-48 hours') AND julianday('now')")) : primary;
 
-      const mapped = rows
-        .map(rowToVehicle)
-        .filter((row) => row.price_czk && row.year);
+      const valid = rows.map(row => {
+        const vehicle = rowToVehicle(row);
+        if (policy) {
+          vehicle._vin = row._vin;
+          vehicle._inactive = String(row._active) === '0';
+        }
+        return vehicle;
+      }).filter(row => {
+        if (!row.price_czk || !row.year) return false;
+        if (!cohort) return true;
+        return (includeInactive || !row._inactive) &&
+          Math.abs(row.year - request.year) <= attempt.yearWindow &&
+          (!request.mileageKm || Math.abs(row.mileage - request.mileageKm) <=
+            mileageBandwidth(request.mileageKm) * mileageDistanceMultiplier);
+      });
+      const mapped = policy ? uniqueOffers(valid) : valid;
 
       if (mapped.length > bestRows.length) {
         bestRows = mapped;
@@ -577,9 +639,9 @@ export function initVehicleDb(dbPath) {
     return { request, vehicles: bestRows, usedAttempt, table };
   }
 
-  function estimateFromListings(input, { includeInactive = false } = {}) {
+  function estimateFromListings(input, { includeInactive = false, policy = null } = {}) {
     let queryInput = input;
-    let { request, vehicles, usedAttempt } = fetchCandidates(queryInput, 5000, true, 3, includeInactive);
+    let { request, vehicles, usedAttempt } = fetchCandidates(queryInput, 5000, true, 3, includeInactive, policy);
     // A missing user-supplied powertrain remains a blocker unless the initial
     // set provides unambiguous evidence.  Re-run with the inferred constraint
     // so all subsequent mileage fallbacks remain variant-safe.
@@ -589,10 +651,11 @@ export function initVehicleDb(dbPath) {
         // `normalizePowertrain` accepts user-facing fuel labels; pass the
         // canonical value there as well so the SQL constraint is applied.
         queryInput = { ...input, fuel: inferredPowertrain, powertrain: inferredPowertrain };
-        ({ request, vehicles, usedAttempt } = fetchCandidates(queryInput, 5000, true, 3, includeInactive));
+        ({ request, vehicles, usedAttempt } = fetchCandidates(queryInput, 5000, true, 3, includeInactive, policy));
         request.powertrainInferred = true;
       }
     }
+    if (policy?.inferredFuel) request.powertrainInferred = true;
     const selected = vehicles.slice(0, 120);
     const prices = selected.map(vehicle => vehicle.price_czk).filter(Boolean);
     const weighted = request.mileageKm ? selected.map(vehicle => ({
@@ -616,7 +679,7 @@ export function initVehicleDb(dbPath) {
     // observed median mileage slope. This is deliberately low confidence.
     if (!includeInactive && !request.invalidMileage && request.mileageKm &&
         (prices.length < 3 || insufficientMileageSupport) && !unconfirmed && !approximatePowertrain) {
-      const extended = fetchCandidates(queryInput, 5000, true, 6);
+      const extended = fetchCandidates(queryInput, 5000, true, 6, false, policy);
       const candidates = extended.vehicles.slice(0, 120)
         .filter(vehicle => vehicle.price_czk && vehicle.mileage > 0);
       const mileageValues = candidates.map(vehicle => vehicle.mileage);
@@ -696,8 +759,11 @@ export function initVehicleDb(dbPath) {
     };
 
     if (request.invalidMileage || prices.length < 3 || insufficientMileageSupport || unconfirmed) {
+      const evidence = policy && !request.invalidMileage && !unconfirmed && !approximatePowertrain
+        ? smallSample(request, selected, partialSpecs) : null;
       return {
         found: false,
+        ...(evidence ? { evidence } : {}),
         matching,
         price_estimate_not_found_reason: request.invalidMileage ? 'missing_input'
           : unconfirmed ? 'powertrain_unconfirmed' : 'insufficient_comparable_vehicles',
@@ -736,6 +802,52 @@ export function initVehicleDb(dbPath) {
     };
   }
 
+  // Only clients that can explain a weaker result may request these tiers.
+  // Try the same year first. Never widen into an unverified generation.
+  function estimateCarEvidence(input, request) {
+    const gl = isGL450Request(request.brand, request.model) && request.fuelNorm === 'benzin';
+    const generation = (gl || (request.motor && request.fuelNorm && request.fuelNorm !== 'hybrid'))
+      ? generationYears(request.brand, request.model, request.year) : null;
+    const cohort = generation ? new Map() : null;
+    let best;
+    let inferredFuel = false;
+    for (const window of generation ? [0, 1, 2] : [0]) {
+      for (const [supplement, includeInactive] of [
+        [false, false], ...(rareOffers ? [[true, false]] : []),
+        ...(supportsActiveFlag ? [[rareOffers, true]] : []),
+      ]) {
+        const result = estimateFromListings(input, {
+          policy: { window, generation, supplement, inferredFuel, cohort }, includeInactive,
+        });
+        const match = result.matching;
+        match.car_price_policy = carEvidencePolicy;
+        match.target_year = request.year;
+        if (window) {
+          match.generation_confirmed = true;
+          match.year_from = Math.max(request.year - window, generation[0]);
+          match.year_to = Math.min(request.year + window, generation[1]);
+        }
+        if (includeInactive) {
+          match.historical_fallback = true;
+          result.source = 'backend_db_historical_fallback';
+        }
+        if (window || result.count < 5 || includeInactive) match.confidence = 'low';
+        if (result.found) return result;
+        if (result.price_estimate_not_found_reason !== 'insufficient_comparable_vehicles') {
+          return best ?? result;
+        }
+        // A visible offer is useful but must never become a point estimate.
+        if (!best || (result.evidence && (!best.evidence || result.count > best.count)) ||
+            (!best.evidence && result.count > best.count)) best = result;
+        if (match.powertrain_inferred && !input.fuel && !input.powertrain) {
+          inferredFuel = true;
+          input = { ...input, powertrain: match.powertrain, fuel: match.powertrain };
+        }
+      }
+    }
+    return best;
+  }
+
   function estimatePrice(input) {
     const motorcycle = motorcycleCandidates(input);
     if (motorcycle) {
@@ -747,6 +859,14 @@ export function initVehicleDb(dbPath) {
         if (result.found) return result;
       }
       return active;
+    }
+    if (fold(input.model) === 'gl' && isGL450Request(input.brand || input.make, 'GL ' + input.motor) &&
+        normalizePowertrain(input) === 'benzin') {
+      input = { ...input, model: 'GL 450' };
+    }
+    if (input.car_price_policy === carEvidencePolicy && input.market === 'CZ' && input.exact_year === true) {
+      const request = normalizeRequest(input);
+      if (request.brandNorm && request.modelNorm && request.year) return estimateCarEvidence(input, request);
     }
     const active = estimateFromListings(input);
     if (!supportsActiveFlag ||
