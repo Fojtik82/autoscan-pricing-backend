@@ -422,6 +422,47 @@ app.get(["/search-logs/summary", "/api/search-logs/summary"], (req, res) => {
   });
 });
 
+app.post("/vehicle-ai/missing", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!VEHICLE_INGEST_API_KEY || !vehicleIngestDb) {
+    return res.status(503).json({ ok: false, error: "Vehicle ingest neni nakonfigurovan." });
+  }
+  if (!isAuthorizedIngestRequest(req.headers.authorization, VEHICLE_INGEST_API_KEY)) {
+    return res.status(401).json({ ok: false, error: "Neplatne opravneni pro cteni." });
+  }
+  if (!req.body || !Object.hasOwn(req.body, "keys") || Object.keys(req.body).length !== 1) {
+    return res.status(400).json({ ok: false, error: "Ocekavano pouze pole keys." });
+  }
+  try {
+    return res.json({ ok: true, ...vehicleIngestDb.missing(req.body.keys) });
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return res.status(400).json({ ok: false, error: "Neplatne klice vozidel." });
+    }
+    return res.status(503).json({ ok: false, error: "Kontrola vozidel neni dostupna." });
+  }
+});
+
+// Separate route: a retry reaching an older instance must never overwrite a newer price.
+app.post("/vehicle-ai/restore", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!VEHICLE_INGEST_API_KEY || !vehicleIngestDb) {
+    return res.status(503).json({ ok: false, error: "Vehicle ingest neni nakonfigurovan." });
+  }
+  if (!isAuthorizedIngestRequest(req.headers.authorization, VEHICLE_INGEST_API_KEY)) {
+    return res.status(401).json({ ok: false, error: "Neplatne opravneni pro zapis." });
+  }
+  if (!req.body || Object.keys(req.body).length !== 1 || !Array.isArray(req.body.records) ||
+      req.body.records.length < 1 || req.body.records.length > 250) {
+    return res.status(400).json({ ok: false, error: "Neplatna davka vozidel." });
+  }
+  try {
+    return res.json({ ok: true, ...vehicleIngestDb.upsert(req.body.records, true) });
+  } catch {
+    return res.status(503).json({ ok: false, error: "Obnova vozidel neni dostupna." });
+  }
+});
+
 app.post("/vehicle-ai/upsert", (req, res) => {
   if (!VEHICLE_INGEST_API_KEY || !vehicleIngestDb) {
     return res.status(503).json({ ok: false, error: "Vehicle ingest neni nakonfigurovan." });
