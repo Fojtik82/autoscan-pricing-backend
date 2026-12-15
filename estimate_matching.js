@@ -14,6 +14,52 @@ export function matchesEstimateEngine(requested, description) {
   return matchesEngine(engineText(requested), engineText(description));
 }
 
+// European 2009 CX-7, MZR-CD 2.2 (127 kW / 173 PS), Mazda press kit p. 14:
+// https://pt.mazda-press.com/api/assets/download/53a49b0b-a9de-45b6-a246-921e68dd1f1b_Pdf#page=14
+// Use only the original request, never a fuel inferred from other listings.
+function cx7Diesel(spec) {
+  const fuel = foldVariant(spec.fuel);
+  return foldVariant(spec.brand || spec.make) === 'mazda' && /^cx ?7$/.test(foldVariant(spec.model)) &&
+    Number(spec.year) === 2009 && Number(spec.kw ?? spec.powerKw ?? spec.power) === 127 &&
+    /^(nafta|diesel)$/.test(fuel) &&
+    (!spec.powertrain || foldVariant(spec.powertrain) === 'diesel') &&
+    (!spec.engine_ccm || Number(spec.engine_ccm) === 2184) &&
+    (!spec.engine_l || Number(String(spec.engine_l).replace(',', '.')) === 2.2);
+}
+
+export function isCX7DieselRequest(input) {
+  return input.market === 'CZ' && input.exact_year === true && cx7Diesel(input) &&
+    /^2[.,]2$/.test(String(input.motor || input.engine).trim());
+}
+
+export function cx7EngineEvidence(row) {
+  if (!cx7Diesel(row)) return null;
+  // Neither the 7 in "CX-7,2.2D" nor the date of the next inspection
+  // should be read as part of a displacement or a power figure.
+  const text = [row.motor, row.title].join(' ')
+    .replace(/\bcx[\s-]*7\b/gi, ' ')
+    .replace(/\bstk\s*(?:do\s*)?\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b/gi, ' ');
+  const words = foldVariant(text);
+  if (/\bcx ?\d|\b(?:benzin\w*|petrol|gasoline|lpg|cng|hybrid|disi|skyactiv|tsi|tdi|hdi|dci)\b/.test(words)) return null;
+  let direct = Boolean(row.engine_ccm || row.engine_l);
+  for (const [, power] of text.matchAll(/\b(\d+(?:[.,]\d+)?)\s*kw\b/gi)) {
+    if (Number(power.replace(',', '.')) !== 127) return null;
+  }
+  for (const [, size] of text.matchAll(/\b(\d[.,]\d0*)(?!\d)/g)) {
+    if (Number(size.replace(',', '.')) !== 2.2) return null;
+    direct = true;
+  }
+  for (const [, size] of text.matchAll(/\b(\d\s?\d{3})\s*(?:ccm|cc|cm[³3])/gi)) {
+    if (Number(size.replace(/\s/g, '')) !== 2184) return null;
+    direct = true;
+  }
+  if (direct) return 'direct';
+  // Only an absent size or a plain restatement of the verified specs.
+  // Unrecognized engine designations are not missing data.
+  const rest = foldVariant(row.motor).replace(/\b(?:127 ?kw|diesel|nafta|mzr ?cd|r2)\b/g, '').trim();
+  return rest ? null : 'inferred';
+}
+
 function specText(kind, value) {
   const text = foldVariant(value);
   if (kind === 'drive') {

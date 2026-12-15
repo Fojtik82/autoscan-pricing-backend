@@ -1,7 +1,8 @@
 import path from "node:path";
 import { normalizePowertrain, matchesEdition, matchesEngine } from "./vehicle_variant.js";
 import { countMarketSources, marketSourceId } from "./source_identity.js";
-import { estimateSpec, generationYears, isGL450Request, matchesGL450, matchesEstimateEngine } from './estimate_matching.js';
+import { estimateSpec, generationYears, isGL450Request, matchesGL450, matchesEstimateEngine,
+  isCX7DieselRequest, cx7EngineEvidence } from './estimate_matching.js';
 import { installRareOffers } from './rare_offer_sources.js';
 import { uniqueOffers, smallSample, carEvidencePolicy } from './car_evidence.js';
 import { ANNOTATED_SPECS_POLICY, assessSpec, unknownSpecs, summarizePartialSpecs } from "./comparison_policy.js";
@@ -13,6 +14,15 @@ import Database from "better-sqlite3";
 import { MOTORCYCLE_COMPARISON_POLICY, isMotorcycleListing, listingVehicleType, matchesMotorcycleModel,
   motorcycleTypeRequested, supportsMotorcycleComparison, supportsTwoExactMotorcycleComparables,
   motorcycleModelNeedsDetail, motorcycleListingVin, hondaCbr500RModel } from './motorcycle_comparison.js';
+
+// Select a rule once from the original client input. Retries may supply
+// inferred fuel and must not enable engine inference on that basis.
+const verifyCX7 = Symbol('verifyCX7');
+
+function engineConfidence(vehicles) {
+  const count = vehicles.filter(row => row._engineInferred).length;
+  return count ? { engine_inferred_count: count, confidence: 'low' } : {};
+}
 
 const TABLE_CANDIDATES = [
   "vehicle_app",
@@ -334,7 +344,9 @@ function buildWhere(request, attempt, supportsActiveFlag = false, supportsFreshn
   }
   // Some lookups supply the GL designation in the engine field. The model
   // predicate above already verifies it, including ads written as GL450.
-  if (request.motor && !(gl450 && /^450(?: ?4 ?matic)?$/.test(fold(request.motor)))) {
+  // A variant rule validates structured displacement and text together
+  // on the candidate rows instead of using the text-only predicate.
+  if (request.motor && !request.verifyCX7 && !(gl450 && /^450(?: ?4 ?matic)?$/.test(fold(request.motor)))) {
     const engineFn = request.forEstimate ? 'carprice_estimate_engine' : 'carprice_engine';
     where.push(`${engineFn}(@motor, COALESCE(motor,'') || ' ' || COALESCE(title,'')) = 1`);
     params.motor = request.motor;
@@ -407,6 +419,9 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
   const rareOffers = installRareOffers(db, rareOffersFile);
   db.function('carprice_gl450', { deterministic: true }, (model, motor, title) =>
     Number(matchesGL450(model, motor, title)));
+  db.function('carprice_cx7_engine', { deterministic: true },
+    (brand, model, year, kw, fuel, motor, title, engine_ccm, engine_l) =>
+      cx7EngineEvidence({ brand, model, year, kw, fuel, motor, title, engine_ccm, engine_l }));
   db.function('carprice_estimate_engine', { deterministic: true }, (requested, text) =>
     Number(matchesEstimateEngine(requested, text)));
   db.function('carprice_estimate_spec', { deterministic: true }, (kind, requested, raw, normalized, title) =>
@@ -543,6 +558,8 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
     mileageDistanceMultiplier = 3, includeInactive = false, policy = null) {
     const request = normalizeRequest(input);
     request.forEstimate = forEstimate;
+    request.verifyCX7 = forEstimate && input[verifyCX7];
+    const deduplicate = policy || request.verifyCX7;
     request.generation = policy?.generation;
     const attempts = request.exactYear && request.year ? [
       { yearWindow: policy?.window ?? 0, useFuel: true, useKw: true, useTransmission: true, useDrive: true, useDetail: true },
@@ -582,13 +599,20 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
       }
       const readRows = (source, extraWhere = '') => {
         if (cohort?.has(source)) return cohort.get(source);
+        // Include the variant check in WHERE before LIMIT. Not every
+        // source has separate fields for displacement.
+        const column = name => source === JSON.stringify(table) && columns.has(name) ? name : 'NULL';
+        const cx7Check = request.verifyCX7 && `carprice_cx7_engine(brand, model, year, kw,
+          fuel, motor, title, ${column('engine_ccm')}, ${column('engine_l')})`;
         const rows = db.prepare(`
           SELECT brand, model, year, mileage, fuel, motor, price, transmission, drive,
+            ${cx7Check ? cx7Check + ' AS _cx7Evidence,' : ''}
             source_url, source_db, title, trim_norm AS trim, kw, transmission_norm, drive_norm
-            ${policy && columns.has('vin') ? ', vin AS _vin' : ''}
-            ${policy && supportsActiveFlag ? ', is_active AS _active' : ''}
+            ${deduplicate && columns.has('vin') ? ', vin AS _vin' : ''}
+            ${deduplicate && supportsActiveFlag ? ', is_active AS _active' : ''}
           FROM ${source}
           WHERE ${where}
+          ${cx7Check ? 'AND _cx7Evidence IS NOT NULL' : ''}
           ${extraWhere}
           ${mileageWhere}
           ${mileageOrder}
@@ -608,7 +632,8 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
 
       const valid = rows.map(row => {
         const vehicle = rowToVehicle(row);
-        if (policy) {
+        if (row._cx7Evidence === 'inferred') vehicle._engineInferred = true;
+        if (deduplicate) {
           vehicle._vin = row._vin;
           vehicle._inactive = String(row._active) === '0';
         }
@@ -621,7 +646,16 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
           (!request.mileageKm || Math.abs(row.mileage - request.mileageKm) <=
             mileageBandwidth(request.mileageKm) * mileageDistanceMultiplier);
       });
-      const mapped = policy ? uniqueOffers(valid) : valid;
+      let mapped;
+      if (request.verifyCX7) {
+        const direct = uniqueOffers(valid.filter(row => !row._engineInferred));
+        // Never displace a sufficient direct sample or use inferred rows
+        // as one- or two-offer evidence when an estimate is unavailable.
+        const combined = direct.length < 3 ? uniqueOffers(valid) : direct;
+        mapped = combined.length >= 3 ? combined : direct;
+      } else {
+        mapped = policy ? uniqueOffers(valid) : valid;
+      }
 
       if (mapped.length > bestRows.length) {
         bestRows = mapped;
@@ -715,6 +749,7 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
             mileage_effective_comparables: Math.round(extrapolatedEffectiveCount * 100) / 100,
             mileage_minimum_effective_comparables: MIN_EFFECTIVE_COMPARABLES,
             price_method: MILEAGE_EXTRAPOLATION_METHOD, confidence: 'low',
+            ...engineConfidence(candidates),
             ...(extendedPartialSpecs ? { comparison_policy: request.comparisonPolicy,
               transmission_fully_confirmed: extendedPartialSpecs.transmission_unknown === 0,
               drive_fully_confirmed: extendedPartialSpecs.drive_unknown === 0 } : {}),
@@ -734,6 +769,7 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
 
     const matching = {
       schema_version: 1, powertrain: request.fuelNorm || null,
+      ...engineConfidence(selected),
       ...(approximatePowertrain ? { powertrain_unspecified: true, confidence: 'low',
         accuracy_warning: 'missing_powertrain', price_method: 'mixed_powertrain_indicative_v1' } : {}),
       powertrain_inferred: Boolean(request.powertrainInferred),
@@ -864,6 +900,7 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
         normalizePowertrain(input) === 'benzin') {
       input = { ...input, model: 'GL 450' };
     }
+    if (isCX7DieselRequest(input)) input = { ...input, [verifyCX7]: true };
     if (input.car_price_policy === carEvidencePolicy && input.market === 'CZ' && input.exact_year === true) {
       const request = normalizeRequest(input);
       if (request.brandNorm && request.modelNorm && request.year) return estimateCarEvidence(input, request);
@@ -886,7 +923,8 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
         ...historical.matching,
         powertrain_inferred: inferred || historical.matching.powertrain_inferred,
         historical_fallback: true,
-        confidence: historical.matching.powertrain_unspecified ? 'low' : 'historical',
+        confidence: historical.matching.powertrain_unspecified || historical.matching.engine_inferred_count
+          ? 'low' : 'historical',
       },
       source: "backend_db_historical_fallback",
     };

@@ -31,24 +31,26 @@ function fixture(t, spec, rows) {
   const columns = ['brand', 'model', 'year', 'mileage', 'fuel', 'motor', 'price', 'transmission', 'drive',
     'source_url', 'source_db', 'title', 'kw', 'brand_norm', 'model_norm', 'fuel_norm',
     'transmission_norm', 'drive_norm', 'motor_norm', 'trim_norm', 'vin', 'is_active',
-    'last_seen_at', 'last_checked_at', 'missing_checks'];
+    'last_seen_at', 'last_checked_at', 'missing_checks', 'engine_ccm', 'engine_l'];
   db.exec('CREATE TABLE vehicle_app (' + columns.join(',') + ')');
   const insert = db.prepare('INSERT INTO vehicle_app VALUES (' + columns.map(k => '@' + k).join(',') + ')');
   const now = new Date().toISOString();
-  rows.forEach((patch, index) => {
+  const populate = db.transaction(() => rows.forEach((patch, index) => {
     const row = {
       brand: spec.brand, model: spec.model, year: spec.year, mileage: 220000 + index * 100,
       fuel: spec.fuel ?? 'Nafta', motor: spec.motor ?? '', price: 180000 + index * 10000,
       transmission: spec.transmission ?? '', drive: spec.drive ?? '', kw: spec.kw ?? 75,
       source_db: 'sauto', source_url: sauto(210000001 + index), trim_norm: '', vin: null,
-      is_active: 1, last_seen_at: now, last_checked_at: now, missing_checks: 0, ...patch,
+      is_active: 1, last_seen_at: now, last_checked_at: now, missing_checks: 0,
+      engine_ccm: null, engine_l: null, ...patch,
     };
     for (const key of ['brand', 'model', 'fuel', 'transmission', 'drive', 'motor']) {
       row[key + '_norm'] ??= foldVariant(row[key]);
     }
     row.title ??= [row.brand, row.model, row.motor].join(' ');
     insert.run(row);
-  });
+  }));
+  populate();
   db.close();
   api = initVehicleDb(file);
   return overrides => api.estimatePrice({ ...spec, ...overrides });
@@ -69,6 +71,67 @@ function assertUnavailable(result) {
   assert.equal(result.price_czk, null);
   assert.ok(result.evidence == null);
 }
+
+const cx7 = { ...policy, brand: 'MAZDA', model: 'Cx 7', year: 2009, mileage: 0,
+  fuel: 'Nafta', powertrain: 'diesel', motor: '2.2', kw: 127 };
+const cx7History = [
+  { motor: '2.2 CD / 2 184 ccm / 127 kW', engine_ccm: '2184', engine_l: '2.2', price: 94900, is_active: 0 },
+  { model: 'CX-7', motor: '2.2D 127KW 4x4', title: 'Mazda CX-7,2.2D STK 5.2027', price: 89990, is_active: 0 },
+];
+const cx7MissingSize = { model: 'CX-7', motor: '127 kW / Diesel', title: 'Mazda CX-7 4x4',
+  kw: '127', fuel: 'Diesel', price: 58000 };
+
+test('CX-7 2.2D uses a verified 127 kW diesel only to complete the exact-year sample', t => {
+  const estimate = fixture(t, cx7, [...cx7History, cx7MissingSize,
+    { fuel: null, motor: '127 kW', title: 'Mazda CX-7 2,2 127kW', price: 95000 }]);
+  for (const car_price_policy of [policy.car_price_policy, undefined]) {
+    const result = estimate({ car_price_policy });
+    assert.equal(result.found, true);
+    assert.equal(result.count, 3);
+    assert.equal(result.price_czk, 90000);
+    assert.equal(result.matching.engine_applied, true);
+    assert.equal(result.matching.engine_inferred_count, 1);
+    assert.equal(result.matching.historical_fallback, true);
+    assert.equal(result.matching.year_window, 0);
+    assert.equal(result.matching.confidence, 'low');
+    assert.equal(result.matching.powertrain, 'diesel');
+  }
+  for (const filter of [{ drive: '4x4' }, { transmission: 'Manuál' }, { trim: 'Sport' },
+    { mileage: 20000 }, { kw: 128 }, { kw: null }, { motor: '2.3' }, { fuel: 'Benzín' }]) {
+    assert.equal(estimate(filter).found, false);
+  }
+});
+
+test('CX-7 respects explicit displacement, conflicting text, model, fuel and exact power', t => {
+  const invalid = [{ model: 'CX-70' }, { title: 'Mazda CX-70' }, { year: 2010 }, { fuel: 'Nafta / Benzín' },
+    { fuel: 'Benzín' }, { fuel: '' }, { kw: 128 }, { kw: '127.5' }, { title: 'Mazda CX-7 120 kW' },
+    { motor: '2,3T 127kW' }, { motor: '2.0' }, { title: 'CX7 2.2 / 2 261 ccm' },
+    { engine_ccm: 2261 }, { engine_l: 2.3 }, { title: 'CX7 LPG' }, { title: 'CX7 Benzín' }];
+  const estimate = fixture(t, cx7, [...cx7History, ...invalid.map(row => ({ ...cx7MissingSize, ...row }))]);
+  assertEvidence(estimate(), 2, 0, 89990, 94900);
+  assertUnavailable(estimate({ car_price_policy: undefined }));
+});
+
+test('CX-7 prefers three direct sizes and never counts a duplicate or an inferred fuel', t => {
+  const direct = { ...cx7MissingSize, engine_ccm: 2184, price: 85000 };
+  const estimate = fixture(t, cx7, [...cx7History, direct, cx7MissingSize]);
+  assert.equal(estimate().count, 3);
+  assert.equal(estimate().matching.engine_inferred_count, undefined);
+  const duplicate = fixture(t, cx7, [...cx7History,
+    { ...cx7MissingSize, source_url: sauto(210000001) }]);
+  assertEvidence(duplicate(), 2, 0, 89990, 94900);
+  assertUnavailable(duplicate({ car_price_policy: undefined }));
+  const active = fixture(t, cx7, [{}, {}, cx7MissingSize]);
+  assert.equal(active({ fuel: '', powertrain: '' }).found, false);
+  assert.equal(active({ model: 'CX-7', motor: '2,2' }).matching.confidence, 'low');
+  assert.equal(active({ engine_ccm: 2261 }).found, false);
+});
+
+test('CX-7 rejects incompatible engines before the candidate limit', t => {
+  const incorrect = Array.from({ length: 5000 }, () => ({ kw: 125, motor: '2.2' }));
+  const estimate = fixture(t, cx7, [...incorrect, ...cx7History, cx7MissingSize]);
+  assert.equal(estimate().price_czk, 90000);
+});
 
 test('three or four exact-year matches take priority, with low confidence', t => {
   for (const count of [3, 4]) {
