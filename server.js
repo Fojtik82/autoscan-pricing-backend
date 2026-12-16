@@ -87,7 +87,8 @@ async function createMobileVehicleSnapshot(sourcePath, { includeNiche = false } 
   ];
   const now = new Date();
   const maxAgeMs = 48 * 60 * 60 * 1000;
-  const names = ["sauto", "bazos", ...(includeNiche ? ["sportovnivozy", "rajveteranu"] : [])];
+  const mainSources = ["sauto", "bazos"];
+  const names = [...mainSources, ...(includeNiche ? ["sportovnivozy", "rajveteranu"] : [])];
   const latest = Object.fromEntries(names.map((name) => [name, null]));
   const counts = Object.fromEntries(names.map((name) => [name, 0]));
   let output = null;
@@ -102,18 +103,21 @@ async function createMobileVehicleSnapshot(sourcePath, { includeNiche = false } 
     return Number.isFinite(result.getTime()) ? result : null;
   }
   try {
-    // The collector updates lifecycle timestamps only after its source-coverage
-    // guards pass, and commits the archive only after both sources finish.
-    for (const row of source.prepare(
-      "SELECT source_url, last_checked_at FROM vehicle_app",
-    ).iterate()) {
-      const name = sourceName(row.source_url);
-      const checked = checkedDate(row.last_checked_at);
-      if (!["sauto", "bazos"].includes(name) || !checked) continue;
-      if (checked.getTime() > now.getTime() + 300000) {
-        throw new Error("Mobile snapshot source timestamp is in the future");
+    // Reconciliation records the complete index check. A later detail check
+    // can update one withdrawn ad without changing the source's check time.
+    if (source.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='listing_first_seen_runs'",
+    ).get()) {
+      const sourceRun = source.prepare("SELECT checked_at FROM listing_first_seen_runs WHERE source = ?");
+      for (const name of mainSources) latest[name] = checkedDate(sourceRun.get(name)?.checked_at);
+    } else {
+      // Older archives predate complete-index markers.
+      for (const row of source.prepare("SELECT source_url, last_checked_at FROM vehicle_app").iterate()) {
+        const name = sourceName(row.source_url);
+        const checked = checkedDate(row.last_checked_at);
+        if (!mainSources.includes(name) || !checked) continue;
+        if (!latest[name] || checked > latest[name]) latest[name] = checked;
       }
-      if (!latest[name] || checked > latest[name]) latest[name] = checked;
     }
     if (includeNiche && source.prepare(
       "SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_source_runs'",
@@ -125,7 +129,10 @@ async function createMobileVehicleSnapshot(sourcePath, { includeNiche = false } 
             && now.getTime() - checked.getTime() <= maxAgeMs) latest[run.source] = checked;
       }
     }
-    for (const name of ["sauto", "bazos"]) {
+    for (const name of mainSources) {
+      if (latest[name]?.getTime() > now.getTime() + 300000) {
+        throw new Error("Mobile snapshot source timestamp is in the future: " + name);
+      }
       if (!latest[name] || now.getTime() - latest[name].getTime() > maxAgeMs) {
         throw new Error("Mobile snapshot source is missing or stale: " + name);
       }
