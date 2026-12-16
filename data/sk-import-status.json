@@ -2,63 +2,67 @@
   "market": "SK",
   "currency": "EUR",
   "vehicle_scope": "passenger",
-  "updated_at": "2026-12-16T03:54:37.861Z",
+  "updated_at": "2026-12-16T22:33:07.685Z",
   "complete": false,
   "blocked": true,
   "sources": [
     {
       "source": "autobazar_eu",
-      "phase": "complete",
+      "phase": "details",
       "index_complete": true,
       "sitemaps_remaining": 0,
-      "discovered": 43145,
+      "discovered": 43265,
       "counts": {
-        "done": 42060,
-        "gone": 625,
-        "rejected": 460
+        "done": 19698,
+        "error": 1,
+        "gone": 19,
+        "pending": 23316,
+        "rejected": 231
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 61906
+          "count": 63635
         }
       ],
-      "fresh_priced_records": 19441,
-      "latest_price_observation_at": "2026-12-16T03:54:35.262Z",
+      "fresh_priced_records": 38206,
+      "latest_price_observation_at": "2026-12-16T22:33:07.679Z",
       "last_error": null,
       "retry_at": null,
-      "started_at": "2026-12-13T00:22:32.311Z",
-      "completed_at": "2026-12-16T03:54:37.860Z"
+      "started_at": "2026-12-16T19:03:06.119Z",
+      "completed_at": null
     },
     {
       "source": "autovia",
-      "phase": "complete",
+      "phase": "details",
       "index_complete": true,
       "sitemaps_remaining": 0,
-      "discovered": 26400,
+      "discovered": 26758,
       "counts": {
-        "done": 25910,
-        "gone": 323,
-        "rejected": 167
+        "done": 14900,
+        "error": 14,
+        "gone": 8,
+        "pending": 11722,
+        "rejected": 114
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 40512
+          "count": 42392
         }
       ],
-      "fresh_priced_records": 10923,
-      "latest_price_observation_at": "2026-12-16T03:50:59.279Z",
+      "fresh_priced_records": 25407,
+      "latest_price_observation_at": "2026-12-16T22:33:06.975Z",
       "last_error": null,
       "retry_at": null,
-      "started_at": "2026-12-13T00:22:36.697Z",
-      "completed_at": "2026-12-16T03:51:01.537Z"
+      "started_at": "2026-12-16T19:03:10.368Z",
+      "completed_at": null
     },
     {
       "source": "bazos_sk",
       "phase": "blocked",
       "index_complete": false,
-      "sitemaps_remaining": 4205,
+      "sitemaps_remaining": 4204,
       "discovered": 17114,
       "counts": {
         "pending": 17114
