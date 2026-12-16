@@ -2,60 +2,57 @@
   "market": "SK",
   "currency": "EUR",
   "vehicle_scope": "passenger",
-  "updated_at": "2026-12-15T08:57:04.574Z",
+  "updated_at": "2026-12-16T03:54:37.861Z",
   "complete": false,
   "blocked": true,
   "sources": [
     {
       "source": "autobazar_eu",
-      "phase": "details",
+      "phase": "complete",
       "index_complete": true,
       "sitemaps_remaining": 0,
       "discovered": 43145,
       "counts": {
-        "done": 41707,
-        "error": 8,
-        "gone": 622,
-        "pending": 351,
-        "rejected": 457
+        "done": 42060,
+        "gone": 625,
+        "rejected": 460
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 62060
+          "count": 61906
         }
       ],
-      "fresh_priced_records": 21970,
-      "latest_price_observation_at": "2026-12-15T08:57:04.569Z",
+      "fresh_priced_records": 19441,
+      "latest_price_observation_at": "2026-12-16T03:54:35.262Z",
       "last_error": null,
       "retry_at": null,
       "started_at": "2026-12-13T00:22:32.311Z",
-      "completed_at": null
+      "completed_at": "2026-12-16T03:54:37.860Z"
     },
     {
       "source": "autovia",
-      "phase": "details",
+      "phase": "complete",
       "index_complete": true,
       "sitemaps_remaining": 0,
       "discovered": 26400,
       "counts": {
-        "done": 25901,
-        "error": 9,
+        "done": 25910,
         "gone": 323,
         "rejected": 167
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 40666
+          "count": 40512
         }
       ],
-      "fresh_priced_records": 13184,
-      "latest_price_observation_at": "2026-12-15T08:08:42.461Z",
+      "fresh_priced_records": 10923,
+      "latest_price_observation_at": "2026-12-16T03:50:59.279Z",
       "last_error": null,
       "retry_at": null,
       "started_at": "2026-12-13T00:22:36.697Z",
-      "completed_at": null
+      "completed_at": "2026-12-16T03:51:01.537Z"
     },
     {
       "source": "bazos_sk",
@@ -72,7 +69,7 @@
           "count": 80621
         }
       ],
-      "fresh_priced_records": 89,
+      "fresh_priced_records": 5,
       "latest_price_observation_at": "2026-12-15T05:27:12.527Z",
       "last_error": "Sitemap HTTP 404",
       "retry_at": null,
