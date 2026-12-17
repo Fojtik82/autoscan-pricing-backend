@@ -2,7 +2,7 @@
   "market": "SK",
   "currency": "EUR",
   "vehicle_scope": "passenger",
-  "updated_at": "2026-12-16T22:33:07.685Z",
+  "updated_at": "2026-12-17T18:46:28.202Z",
   "complete": false,
   "blocked": true,
   "sources": [
@@ -13,20 +13,20 @@
       "sitemaps_remaining": 0,
       "discovered": 43265,
       "counts": {
-        "done": 19698,
+        "done": 38760,
         "error": 1,
-        "gone": 19,
-        "pending": 23316,
-        "rejected": 231
+        "gone": 276,
+        "pending": 3828,
+        "rejected": 400
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 63635
+          "count": 63618
         }
       ],
-      "fresh_priced_records": 38206,
-      "latest_price_observation_at": "2026-12-16T22:33:07.679Z",
+      "fresh_priced_records": 38834,
+      "latest_price_observation_at": "2026-12-17T18:46:26.757Z",
       "last_error": null,
       "retry_at": null,
       "started_at": "2026-12-16T19:03:06.119Z",
@@ -39,20 +39,20 @@
       "sitemaps_remaining": 0,
       "discovered": 26758,
       "counts": {
-        "done": 14900,
-        "error": 14,
-        "gone": 8,
-        "pending": 11722,
-        "rejected": 114
+        "done": 25963,
+        "error": 41,
+        "gone": 250,
+        "pending": 332,
+        "rejected": 172
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 42392
+          "count": 42160
         }
       ],
-      "fresh_priced_records": 25407,
-      "latest_price_observation_at": "2026-12-16T22:33:06.975Z",
+      "fresh_priced_records": 25878,
+      "latest_price_observation_at": "2026-12-17T18:46:28.195Z",
       "last_error": null,
       "retry_at": null,
       "started_at": "2026-12-16T19:03:10.368Z",
@@ -73,8 +73,8 @@
           "count": 80621
         }
       ],
-      "fresh_priced_records": 5,
-      "latest_price_observation_at": "2026-12-15T05:27:12.527Z",
+      "fresh_priced_records": 0,
+      "latest_price_observation_at": null,
       "last_error": "Sitemap HTTP 404",
       "retry_at": null,
       "started_at": "2026-12-09T10:14:43.179Z",
