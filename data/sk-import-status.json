@@ -2,7 +2,7 @@
   "market": "SK",
   "currency": "EUR",
   "vehicle_scope": "passenger",
-  "updated_at": "2026-12-19T17:56:27.270Z",
+  "updated_at": "2026-12-20T18:12:59.952Z",
   "complete": false,
   "blocked": true,
   "sources": [
@@ -13,20 +13,20 @@
       "sitemaps_remaining": 0,
       "discovered": 41792,
       "counts": {
-        "done": 18352,
-        "error": 12,
-        "gone": 7,
-        "pending": 23107,
-        "rejected": 314
+        "done": 38118,
+        "error": 13,
+        "gone": 153,
+        "pending": 3033,
+        "rejected": 475
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 46264
+          "count": 46121
         }
       ],
-      "fresh_priced_records": 26130,
-      "latest_price_observation_at": "2026-12-19T17:56:27.257Z",
+      "fresh_priced_records": 37846,
+      "latest_price_observation_at": "2026-12-20T18:12:59.036Z",
       "last_error": null,
       "retry_at": null,
       "started_at": "2026-12-19T14:26:26.389Z",
@@ -34,26 +34,26 @@
     },
     {
       "source": "autovia",
-      "phase": "blocked",
+      "phase": "details",
       "index_complete": true,
       "sitemaps_remaining": 0,
       "discovered": 26382,
       "counts": {
-        "done": 5814,
-        "error": 38,
-        "gone": 1,
-        "pending": 20500,
-        "rejected": 29
+        "done": 20813,
+        "error": 53,
+        "gone": 161,
+        "pending": 5214,
+        "rejected": 141
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 29643
+          "count": 29485
         }
       ],
-      "fresh_priced_records": 8661,
-      "latest_price_observation_at": "2026-12-19T15:59:01.922Z",
-      "last_error": "The operation was aborted due to timeout",
+      "fresh_priced_records": 20773,
+      "latest_price_observation_at": "2026-12-20T18:12:59.944Z",
+      "last_error": null,
       "retry_at": null,
       "started_at": "2026-12-19T14:26:32.822Z",
       "completed_at": null
