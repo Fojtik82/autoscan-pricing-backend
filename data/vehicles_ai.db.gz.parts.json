@@ -2,14 +2,14 @@
   "version": 1,
   "parts": [
     {
-      "name": "vehicles_ai.db.gz.part000-3bb9bd3bac39c1bfa545d29b603ace66feff27044c0d560b1cd0f6afe91e4c25",
+      "name": "vehicles_ai.db.gz.part000-dd91b7d3cfbea8be6de58794c96faa09d3880ce8eb47e3828c8f2343b450b8d4",
       "size": 83886080,
-      "sha256": "3bb9bd3bac39c1bfa545d29b603ace66feff27044c0d560b1cd0f6afe91e4c25"
+      "sha256": "dd91b7d3cfbea8be6de58794c96faa09d3880ce8eb47e3828c8f2343b450b8d4"
     },
     {
-      "name": "vehicles_ai.db.gz.part001-17838f343a92b119ddfe07ee2313c6ca0d0debbb8b38d3bce8b73c0f0192c239",
-      "size": 52220207,
-      "sha256": "17838f343a92b119ddfe07ee2313c6ca0d0debbb8b38d3bce8b73c0f0192c239"
+      "name": "vehicles_ai.db.gz.part001-aa5ae3dcd8c4af1af86a68f6fba1d66a5dcf74b1d7655311548f6d684ca72e48",
+      "size": 52361133,
+      "sha256": "aa5ae3dcd8c4af1af86a68f6fba1d66a5dcf74b1d7655311548f6d684ca72e48"
     }
   ]
 }
