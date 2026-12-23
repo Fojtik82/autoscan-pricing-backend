@@ -72,6 +72,50 @@ function assertUnavailable(result) {
   assert.ok(result.evidence == null);
 }
 
+test('opt-in exposes exactly the 120 priced offers, without leaking private or browsing-only data', t => {
+  const rows = Array.from({ length: 122 }, (_, i) => ({
+    price: 180000 + i * 1000,
+    source_url: i >= 119 ? bazos(220000000 + i) : sauto(210000001 + i),
+  }));
+  rows[0].vin = 'TMBABCDE123456789';
+  rows[0].title = 'Renault Scenic 1.5 dCi confidential';
+  rows[0].source_url += '?contact=private#tracking';
+  rows[1].source_url = 'https://unknown.example/private';
+  rows[2].source_url = 'javascript:alert(1)';
+  rows[3].source_url = 'https://user:pass@www.sauto.cz/osobni/detail/renault/scenic/111';
+  const estimate = fixture(t, scenic, rows);
+  const original = estimate();
+  assert.equal(original.found, true);
+  assert.equal(original.count, 120);
+  assert.ok(!('comparables' in original));
+  assert.deepEqual(estimate({ include_comparables: 'true' }), original);
+  const { comparables, ...rest } = estimate({ include_comparables: true });
+  assert.deepEqual(rest, original);
+  assert.equal(comparables.length, original.count);
+  assert.deepEqual(comparables.map(row => row.price_czk), rows.slice(0, 120).map(row => row.price));
+  assert.deepEqual(comparables.map(row => row.source).filter(id => id !== 'sauto'), ['bazos']);
+  assert.equal(comparables.at(-1).url, bazos(220000119));
+  assert.ok(comparables.every(row => row.active === true));
+  assert.deepEqual(comparables.slice(0, 4).map(row => row.url), [sauto(210000001), null, null, null]);
+  assert.deepEqual(Object.keys(comparables[0]).sort(), [
+    'active', 'brand', 'drive', 'fuel', 'kw', 'mileage', 'model', 'motor', 'price_czk',
+    'source', 'transmission', 'url', 'year',
+  ]);
+  assert.doesNotMatch(JSON.stringify(comparables), /TMBABCDE|confidential|private|tracking|user:pass/);
+});
+
+test('one and two offer evidence retains the original records and omits inactive links', t => {
+  for (const n of [1, 2]) {
+    const estimate = fixture(t, scenic, [{ is_active: 0 }, {}].slice(0, n));
+    const { comparables, ...original } = estimate({ include_comparables: true });
+    assert.deepEqual(original, estimate());
+    assertEvidence(original, n, 0, 180000, n === 1 ? 180000 : 190000);
+    assert.equal(comparables.length, n);
+    assert.equal(comparables.find(row => !row.active).url, null);
+    if (n === 2) assert.equal(comparables.find(row => row.active).url, sauto(210000002));
+  }
+});
+
 const cx7 = { ...policy, brand: 'MAZDA', model: 'Cx 7', year: 2009, mileage: 0,
   fuel: 'Nafta', powertrain: 'diesel', motor: '2.2', kw: 127 };
 const cx7History = [

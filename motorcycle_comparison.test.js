@@ -141,6 +141,18 @@ test('a caller cannot bypass strict car constraints with motorcycle flags', t =>
   }
 });
 
+test('opt-in motorcycle comparables are deduplicated and preserve mixed active/historical status', t => {
+  const api = fixture(t, [{}, {}, { is_active: 0 }, { source_url: 'https://motorky.bazos.cz/inzerat/210000000/honda-vt600.php' }]);
+  const { comparables, ...original } = api.estimatePrice({ ...input, include_comparables: true });
+  assert.deepEqual(original, api.estimatePrice(input));
+  assert.equal(original.found, true);
+  assert.equal(original.count, 3);
+  assert.equal(comparables.length, original.count);
+  assert.ok(comparables.every(row => row.vehicle_type === 'motorcycle' && row.source === 'bazos'));
+  assert.equal(comparables.filter(row => row.active && row.url).length, 2);
+  assert.equal(comparables.find(row => row.active === false).url, null);
+});
+
 test('motorcycle estimates still require three distinct ads and preserve historical fallback', t => {
   const few = fixture(t, [{}, {}, { year: '2000' }]);
   const result = few.estimatePrice(input);

@@ -162,6 +162,10 @@ test('historical rows are used only after active listings cannot price the car',
   assert.equal(result.matching.historical_fallback, true);
   assert.equal(result.matching.confidence, 'historical');
   assert.equal(result.source, 'backend_db_historical_fallback');
+  const { comparables, ...original } = api.estimatePrice({ ...input, mileage: 100000, include_comparables: true });
+  assert.deepEqual(original, result);
+  assert.equal(comparables.length, 3);
+  assert.ok(comparables.every(row => row.active === false && row.url === null));
 });
 
 test('historical listings require a consistent powertrain when fuel is omitted', t => {
@@ -211,6 +215,10 @@ test('high-mileage fallback extrapolates only a bounded, variant-matched sample'
   assert.equal(result.matching.price_method, 'mileage_extrapolated_weighted_median_v1');
   assert.ok(result.price_czk < 240000);
   assert.ok(result.price_czk > 0);
+  const { comparables, ...original } = api.estimatePrice({ ...input, mileage: 340000, include_comparables: true });
+  assert.deepEqual(original, result);
+  assert.equal(comparables.length, result.count);
+  assert.deepEqual(comparables.map(row => row.price_czk), [240000, 260000, 280000, 300000]);
 });
 
 test('extended mileage preserves opt-in unknown-spec metadata for the extended sample', t => {
@@ -352,6 +360,7 @@ test('mobile/web and legacy HTTP endpoints use the same mileage-sensitive prices
         assert.equal(response.status, 200);
         const data = await response.json();
         assert.equal(data.found, true);
+        assert.ok(!('comparables' in data));
         values.push(data.price_czk ?? data.price_estimate);
       }
       assert.deepEqual(values, [210000, 170000], route);
@@ -360,7 +369,7 @@ test('mobile/web and legacy HTTP endpoints use the same mileage-sensitive prices
     const response = await fetch(base + '/price/estimate', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...input, year: 2018, exact_year: true, mileage: 100000 }),
+      body: JSON.stringify({ ...input, year: 2018, exact_year: true, mileage: 100000, include_comparables: true }),
       signal: AbortSignal.timeout(3000),
     });
     assert.equal(response.status, 200);
@@ -370,6 +379,8 @@ test('mobile/web and legacy HTTP endpoints use the same mileage-sensitive prices
     assert.equal(historical.matching.year_window, 0);
     assert.equal(historical.count, 3);
     assert.equal(historical.price_czk, 210000);
+    assert.equal(historical.comparables.length, historical.count);
+    assert.ok(historical.comparables.every(row => row.active === false && row.url === null));
   } finally {
     if (child.exitCode === null) {
       const exited = once(child, 'exit');

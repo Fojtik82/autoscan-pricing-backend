@@ -144,9 +144,46 @@ function rowToVehicle(row) {
     price_czk: price,
     title: row.title || "",
     source_db: row.source_db || "",
+    _active: row._active ?? row.is_active,
     _transmission_norm: row.transmission_norm || "",
     _drive_norm: row.drive_norm || "",
   };
+}
+
+// A marketplace detail URL is optional. Do not expose tracking parameters,
+// unknown hosts or links to offers already marked as inactive.
+function comparableUrl(raw) {
+  try {
+    const url = new URL(raw);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port) return null;
+    url.search = '';
+    url.hash = '';
+    url.protocol = 'https:';
+    const source = marketSourceId(url.href);
+    if (source === 'other' && !(/^(?:www\.)?motorkari\.cz$/i.test(url.hostname)
+        && /^\/motobazar\/motorky\/[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9-]+-[1-9]\d*\.html$/i.test(url.pathname))) return null;
+    if (source === 'sauto' && !/\/\d+\/?$/.test(url.pathname)) return null;
+    return url.href;
+  } catch { return null; }
+}
+
+// Project the very same rows that supplied the prices, before any browsing
+// filters or source balancing. Never copy a full DB row, VIN or ad copy.
+function comparableDetails(input, vehicles, motorcycle = false) {
+  if (input.include_comparables !== true) return {};
+  return { comparables: vehicles.map(vehicle => {
+    const active = vehicle._active == null ? null : Number(vehicle._active) !== 0;
+    return {
+      source: marketSourceId(vehicle.url, vehicle.source_db),
+      url: active === false ? null : comparableUrl(vehicle.url),
+      active,
+      brand: vehicle.brand, model: vehicle.model, year: vehicle.year,
+      mileage: vehicle.mileage, fuel: vehicle.fuel, motor: vehicle.motor,
+      kw: vehicle.kw, transmission: vehicle.transmission, drive: vehicle.drive,
+      price_czk: vehicle.price_czk,
+      ...(motorcycle ? { vehicle_type: 'motorcycle' } : {}),
+    };
+  }) };
 }
 
 function scoreVehicle(vehicle, request) {
@@ -530,6 +567,7 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
       : (sortedPrices[midpoint - 1] + sortedPrices[midpoint]) / 2;
     return {
       found, count: prices.length, source_counts: countMarketSources(selected),
+      ...comparableDetails(input, selected, true),
       vehicle_type: 'motorcycle', comparison_policy: MOTORCYCLE_COMPARISON_POLICY,
       matching: {
         schema_version: 1, vehicle_type: 'motorcycle', comparison_policy: MOTORCYCLE_COMPARISON_POLICY,
@@ -609,7 +647,7 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
             ${cx7Check ? cx7Check + ' AS _cx7Evidence,' : ''}
             source_url, source_db, title, trim_norm AS trim, kw, transmission_norm, drive_norm
             ${deduplicate && columns.has('vin') ? ', vin AS _vin' : ''}
-            ${deduplicate && supportsActiveFlag ? ', is_active AS _active' : ''}
+            ${(deduplicate || input.include_comparables === true) && supportsActiveFlag ? ', is_active AS _active' : ''}
           FROM ${source}
           WHERE ${where}
           ${cx7Check ? 'AND _cx7Evidence IS NOT NULL' : ''}
@@ -755,6 +793,7 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
               drive_fully_confirmed: extendedPartialSpecs.drive_unknown === 0 } : {}),
           },
           count: candidates.length, source_counts: sourceCounts,
+          ...comparableDetails(input, candidates),
           ...(extendedPartialSpecs ? { comparison_policy: request.comparisonPolicy,
             partial_specs: extendedPartialSpecs } : {}),
           price_czk: roundPrice(weightedPercentile(adjusted, 0.5)),
@@ -806,6 +845,7 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
         ...(request.invalidMileage ? { invalid_fields: ['mileage'] } : {}),
         count: prices.length,
         source_counts: sourceCounts,
+        ...comparableDetails(input, selected),
         ...(partialSpecs ? { comparison_policy: request.comparisonPolicy, partial_specs: partialSpecs } : {}),
         price_czk: null,
         low_czk: null,
@@ -821,6 +861,7 @@ export function initVehicleDb(dbPath, { rareOffersFile = process.env.CARPRICE_RA
       matching,
       count: prices.length,
       source_counts: sourceCounts,
+      ...comparableDetails(input, selected),
       ...(partialSpecs ? { comparison_policy: request.comparisonPolicy, partial_specs: partialSpecs } : {}),
       price_czk: roundPrice(priceAt(0.5)),
       low_czk: roundPrice(approximatePowertrain ? Math.min(...prices) : priceAt(0.15)),
