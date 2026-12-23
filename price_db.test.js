@@ -57,6 +57,41 @@ test("price estimates and comps exclude inactive rows", () => {
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
+test('SQLite TEXT prices with zero decimal places keep the same CZK value in estimates and listings', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'carprice-price-text-'));
+  const file = path.join(directory, 'vehicles.db');
+  const db = new Database(file);
+  let api;
+  t.after(() => {
+    api?.close();
+    if (db.open) db.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  db.exec('CREATE TABLE vehicle_app (brand, model, year, mileage, fuel, motor, price TEXT, '
+    + 'transmission, drive, source_url, source_db, title, kw, brand_norm, model_norm, fuel_norm, '
+    + 'transmission_norm, drive_norm, motor_norm, trim_norm, is_active, last_seen_at, last_checked_at, missing_checks)');
+  const insert = db.prepare("INSERT INTO vehicle_app VALUES ('Skoda', 'Octavia', 2023, 50000, 'Benzin', "
+    + "'1.5 TSI', ?, 'manual', 'Predni', ?, 'sportovnivozy', 'Skoda Octavia', 110, 'skoda', 'octavia', "
+    + "'benzin', 'manual', 'fwd', '1 5 tsi', '', 1, ?, ?, 0)");
+  const now = new Date().toISOString();
+  // The niche importer binds JS numbers. SQLite stores this as '819000.0' in TEXT.
+  const raw = [819000, '620000.00', '819.000', '789 000 Kč', '695000', '9000.0', '20000001.00'];
+  raw.forEach((value, i) => insert.run(value, 'https://www.sportovnivozy.cz/' + (501 + i) + '-skoda-octavia', now, now));
+  assert.equal(db.prepare('SELECT price FROM vehicle_app WHERE rowid=1').get().price, '819000.0');
+  db.close();
+  api = initVehicleDb(file);
+  const input = { brand: 'Skoda', model: 'Octavia', year: 2023, exact_year: true, fuel: 'Benzin' };
+  const { comparables, ...estimate } = api.estimatePrice({ ...input, include_comparables: true });
+  const prices = rows => rows.map(row => row.price_czk).sort((a, b) => a - b);
+  const expected = [620000, 695000, 789000, 819000, 819000];
+  assert.deepEqual(prices(comparables), expected);
+  assert.deepEqual(prices(api.findComps(input)), expected);
+  assert.equal(estimate.count, expected.length);
+  assert.equal(estimate.price_czk, 789000);
+  assert.equal(estimate.high_czk, 819000);
+  assert.deepEqual(estimate, api.estimatePrice(input));
+});
+
 test('exact-year estimates never widen the year or borrow adjacent-year prices', t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'carprice-exact-year-'));
   const file = path.join(directory, 'vehicles.db');

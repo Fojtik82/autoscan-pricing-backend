@@ -72,7 +72,10 @@ function parseMoney(value) {
     return value >= 10000 && value <= 20000000 ? Math.round(value) : null;
   }
 
-  const digits = String(value).match(/\d+/g)?.join("") || "";
+  // SQLite TEXT can store an integer bound as REAL as "819000.0".
+  // Preserve three-digit thousands groups such as "819.000".
+  const text = String(value).trim();
+  const digits = text.match(/^(\d+)\.0{1,2}$/)?.[1] ?? text.match(/\d+/g)?.join("");
   if (!digits) {
     return null;
   }
