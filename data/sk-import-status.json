@@ -2,7 +2,7 @@
   "market": "SK",
   "currency": "EUR",
   "vehicle_scope": "passenger",
-  "updated_at": "2026-12-25T19:23:45.483Z",
+  "updated_at": "2026-12-26T18:32:17.950Z",
   "complete": false,
   "blocked": true,
   "sources": [
@@ -13,19 +13,19 @@
       "sitemaps_remaining": 0,
       "discovered": 42747,
       "counts": {
-        "done": 20002,
-        "gone": 7,
-        "pending": 22528,
-        "rejected": 210
+        "done": 39877,
+        "gone": 70,
+        "pending": 2413,
+        "rejected": 387
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 45200
+          "count": 45137
         }
       ],
-      "fresh_priced_records": 21315,
-      "latest_price_observation_at": "2026-12-25T19:23:45.468Z",
+      "fresh_priced_records": 39579,
+      "latest_price_observation_at": "2026-12-26T18:32:17.945Z",
       "last_error": null,
       "retry_at": null,
       "started_at": "2026-12-25T15:53:43.434Z",
@@ -38,20 +38,19 @@
       "sitemaps_remaining": 0,
       "discovered": 25927,
       "counts": {
-        "done": 16363,
-        "error": 3,
-        "gone": 11,
-        "pending": 9424,
-        "rejected": 126
+        "done": 25704,
+        "error": 5,
+        "gone": 45,
+        "rejected": 173
       },
       "records": [
         {
           "vehicle_type": "passenger",
-          "count": 28400
+          "count": 28372
         }
       ],
-      "fresh_priced_records": 17314,
-      "latest_price_observation_at": "2026-12-25T19:23:44.082Z",
+      "fresh_priced_records": 25606,
+      "latest_price_observation_at": "2026-12-26T17:04:44.811Z",
       "last_error": null,
       "retry_at": null,
       "started_at": "2026-12-25T15:53:46.155Z",
